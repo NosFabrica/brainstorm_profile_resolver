@@ -22,10 +22,16 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
 
     implementation("org.neo4j.driver:neo4j-java-driver:5.28.15")
-    implementation("redis.clients:jedis:7.2.0")
+    implementation("redis.clients:jedis:7.5.3")
     // User ids come from the Scorecard database (brainstorm_server's `nostr_user`).
-    implementation("org.postgresql:postgresql:42.7.7")
+    implementation("org.postgresql:postgresql:42.7.12")
     implementation("org.slf4j:slf4j-simple:2.0.13")
+
+    // Transitive versions with security fixes, ahead of what the driver and Jedis pin.
+    implementation(platform("io.netty:netty-bom:4.2.21.Final"))
+    constraints {
+        implementation("org.json:json:20260814")
+    }
 
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
