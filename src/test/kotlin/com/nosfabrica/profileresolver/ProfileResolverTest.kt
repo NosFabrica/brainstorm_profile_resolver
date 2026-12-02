@@ -29,7 +29,8 @@ class ProfileResolverTest {
         answers: Map<String, FetchResult>,
         users: List<String>,
         now: Long,
-        setNames: SetNames = SetNames.pubkeys,
+        // Users named by their own pubkey: only the naming test below is about names.
+        setNames: SetNames = SetNames { keys -> keys.associateWith { it } },
     ) {
         val store = FakeStore()
         val graph = FakeGraph(users)
@@ -53,7 +54,7 @@ class ProfileResolverTest {
     ) = ProfileFields.parse(pubkey, createdAt, content)
 
     @Test
-    fun withScoresInPostgresTheWorkersSetNamesUsersByUserId() =
+    fun theWorkersSetNamesUsersByUserId() =
         runTest {
             val ids = mapOf(alice to 7, wos to 42)
             val asked = mutableListOf<Collection<String>>()

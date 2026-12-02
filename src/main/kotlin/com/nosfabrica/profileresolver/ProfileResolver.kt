@@ -60,7 +60,7 @@ class ProfileResolver(
      */
     private val confirmGapSeconds: Long = 12 * 3600,
     /** How users are named in the worker's `zaps_via:` sets. */
-    private val setNames: SetNames = SetNames.pubkeys,
+    private val setNames: SetNames,
 ) {
     private val log = LoggerFactory.getLogger(ProfileResolver::class.java)
 

@@ -18,10 +18,8 @@ data class Config(
     val maxConcurrentLookups: Int = 16,
     /** A full pass this often picks up users new to the graph; 0 turns it off. */
     val fullPassEveryDays: Long = 7,
-    /** Where zap signers new to the graph get their User id; null while ids are off. */
-    val scorecardDb: ScorecardDb? = null,
-    /** The Redis sets name users by User id (`SCORES_IN_POSTGRES`). Needs [scorecardDb]. */
-    val setsByUserId: Boolean = false,
+    /** Where zap signers new to the graph get their User id. */
+    val scorecardDb: ScorecardDb,
 ) {
     data class ScorecardDb(
         val host: String,
@@ -56,25 +54,15 @@ data class Config(
                 perDomainIntervalMs = env["PER_DOMAIN_INTERVAL_MS"]?.toLong() ?: 500,
                 maxConcurrentLookups = env["MAX_CONCURRENT_LOOKUPS"]?.toInt() ?: 16,
                 fullPassEveryDays = env["FULL_PASS_EVERY_DAYS"]?.toLong() ?: 7,
-                // On, the job refuses to start without the connection: it would write nodes with no id.
+                // Without the connection the job refuses to start: it would write nodes with no id.
                 scorecardDb =
-                    if (env["USER_IDS_ENABLED"]?.trim()?.lowercase() == "true") {
-                        ScorecardDb(
-                            host = required("SCORECARD_DB_HOST"),
-                            port = required("SCORECARD_DB_PORT").toInt(),
-                            name = required("SCORECARD_DB_NAME"),
-                            user = required("SCORECARD_DB_USER"),
-                            password = required("SCORECARD_DB_PASSWORD"),
-                        )
-                    } else {
-                        null
-                    },
-                setsByUserId =
-                    (env["SCORES_IN_POSTGRES"]?.trim()?.lowercase() == "true").also { on ->
-                        check(!on || env["USER_IDS_ENABLED"]?.trim()?.lowercase() == "true") {
-                            "SCORES_IN_POSTGRES needs USER_IDS_ENABLED"
-                        }
-                    },
+                    ScorecardDb(
+                        host = required("SCORECARD_DB_HOST"),
+                        port = required("SCORECARD_DB_PORT").toInt(),
+                        name = required("SCORECARD_DB_NAME"),
+                        user = required("SCORECARD_DB_USER"),
+                        password = required("SCORECARD_DB_PASSWORD"),
+                    ),
             )
         }
     }

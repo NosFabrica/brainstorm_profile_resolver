@@ -34,7 +34,7 @@ private suspend fun run(
     config: Config,
     startedAt: Long,
 ) {
-    val userIds = config.scorecardDb?.let { PostgresUserIds(it.jdbcUrl, it.user, it.password) }
+    val userIds = config.scorecardDb.let { PostgresUserIds(it.jdbcUrl, it.user, it.password) }
     Neo4jGraphStore(config.neo4jUrl, config.neo4jUsername, config.neo4jPassword, userIds).use { graph ->
         RedisKeyValueStore(config.redisHost, config.redisPort).use { store ->
             SearchRelayProfiles(config.searchRelayUrl).use { source ->
@@ -47,7 +47,7 @@ private suspend fun run(
                         lightning = LightningResolver(http, gate, store),
                         nip05 = Nip05Verifier(http, gate),
                         nip05RecheckSeconds = config.nip05RecheckDays * 86_400,
-                        setNames = if (config.setsByUserId) SetNames.userIds(userIds!!) else SetNames.pubkeys,
+                        setNames = SetNames.userIds(userIds),
                     )
                 ResolverJob(
                     config.mode,

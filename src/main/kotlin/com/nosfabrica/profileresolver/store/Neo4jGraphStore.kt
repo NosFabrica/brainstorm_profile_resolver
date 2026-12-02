@@ -12,15 +12,15 @@ import org.neo4j.driver.Values
  * `nip05` / `nip05_status` / `nip05_checked_at`. Writes are managed transactions, so the driver
  * retries transient errors (the GrapeRank write-back locks the same nodes).
  *
- * With [userIds], a zap signer new to the graph gets its `user_id` by the id rule: the id is
+ * A zap signer new to the graph gets its `user_id` by the id rule: the id is
  * committed in the Scorecard database first, then set on the node where it has none.
  */
 class Neo4jGraphStore(
     private val driver: Driver,
-    private val userIds: UserIds? = null,
+    private val userIds: UserIds,
 ) : GraphStore,
     AutoCloseable {
-    constructor(url: String, username: String, password: String, userIds: UserIds? = null) :
+    constructor(url: String, username: String, password: String, userIds: UserIds) :
         this(GraphDatabase.driver(url, AuthTokens.basic(username, password)), userIds)
 
     override fun close() = driver.close()
@@ -84,29 +84,7 @@ class Neo4jGraphStore(
 
     override fun writeLightning(rows: List<LightningWrite>) {
         if (rows.isEmpty()) return
-        if (userIds != null) return writeLightningWithIds(rows, userIds.idsFor(rows.mapNotNull { it.signer }))
-        write(
-            """
-            UNWIND ${'$'}rows AS r
-            MATCH (u:NostrUser {pubkey: r.pubkey})
-            SET u.lnurl = r.lnurl, u.lnurl_status = r.status
-            WITH u, r
-            OPTIONAL MATCH (u)-[old:ZAPS_VIA]->(s:NostrUser)
-            WHERE r.signer IS NULL OR s.pubkey <> r.signer
-            DELETE old
-            WITH DISTINCT u, r
-            WHERE r.signer IS NOT NULL
-            MERGE (signer:NostrUser {pubkey: r.signer})
-            MERGE (u)-[:ZAPS_VIA]->(signer)
-            """,
-            rows.map { mapOf("pubkey" to it.pubkey, "lnurl" to it.lnurl, "status" to it.status?.name, "signer" to it.signer) },
-        )
-    }
-
-    private fun writeLightningWithIds(
-        rows: List<LightningWrite>,
-        ids: Map<String, Int>,
-    ) {
+        val ids = userIds.idsFor(rows.mapNotNull { it.signer })
         val params =
             rows.map {
                 mapOf(
