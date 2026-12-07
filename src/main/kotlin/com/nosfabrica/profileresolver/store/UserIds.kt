@@ -74,15 +74,3 @@ class PostgresUserIds(
         private const val READ = "SELECT id, pubkey FROM nostr_user WHERE pubkey = ANY(?)"
     }
 }
-
-/**
- * What a user is called in the Redis sets the GrapeRank worker reads: their User id, as the
- * server and the worker name them. Keys and members alike.
- */
-fun interface SetNames {
-    fun of(pubkeys: Collection<String>): Map<String, String>
-
-    companion object {
-        fun userIds(ids: UserIds) = SetNames { keys -> ids.idsFor(keys).mapValues { it.value.toString() } }
-    }
-}

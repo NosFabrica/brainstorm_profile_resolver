@@ -7,7 +7,6 @@ import com.nosfabrica.profileresolver.nip05.Nip05Verifier
 import com.nosfabrica.profileresolver.profiles.SearchRelayProfiles
 import com.nosfabrica.profileresolver.store.Neo4jGraphStore
 import com.nosfabrica.profileresolver.store.PostgresUserIds
-import com.nosfabrica.profileresolver.store.SetNames
 import com.nosfabrica.profileresolver.store.RedisKeyValueStore
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
@@ -43,11 +42,9 @@ private suspend fun run(
                 val resolver =
                     ProfileResolver(
                         graph = graph,
-                        store = store,
                         lightning = LightningResolver(http, gate, store),
                         nip05 = Nip05Verifier(http, gate),
                         nip05RecheckSeconds = config.nip05RecheckDays * 86_400,
-                        setNames = SetNames.userIds(userIds),
                     )
                 ResolverJob(
                     config.mode,

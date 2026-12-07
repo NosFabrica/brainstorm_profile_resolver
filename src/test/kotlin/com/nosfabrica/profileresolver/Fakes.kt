@@ -17,7 +17,6 @@ import okhttp3.OkHttpClient
 class FakeStore : KeyValueStore {
     val answers = mutableMapOf<String, AddressAnswer>()
     val domains = mutableMapOf<String, DomainHealth>()
-    val zapsVia = mutableMapOf<String, String>()
     var cursorValue: Long? = null
     var fullPassValue: com.nosfabrica.profileresolver.store.FullPass? = null
     var lastFullPassValue: Long? = null
@@ -56,13 +55,6 @@ class FakeStore : KeyValueStore {
 
     override fun putLastFullPassAt(epochSeconds: Long) {
         lastFullPassValue = epochSeconds
-    }
-
-    override fun setZapsVia(
-        pubkey: String,
-        signer: String?,
-    ) {
-        if (signer == null) zapsVia.remove(pubkey) else zapsVia[pubkey] = signer
     }
 }
 

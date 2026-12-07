@@ -4,9 +4,7 @@ import com.nosfabrica.profileresolver.lightning.LightningResolver
 import com.nosfabrica.profileresolver.nip05.Nip05Check
 import com.nosfabrica.profileresolver.nip05.Nip05Verifier
 import com.nosfabrica.profileresolver.profiles.ProfileFields
-import com.nosfabrica.profileresolver.store.SetNames
 import com.nosfabrica.profileresolver.store.GraphStore
-import com.nosfabrica.profileresolver.store.KeyValueStore
 import com.nosfabrica.profileresolver.store.LightningWrite
 import com.nosfabrica.profileresolver.store.LnStatus
 import com.nosfabrica.profileresolver.store.Nip05Status
@@ -37,7 +35,7 @@ data class Tally(
 }
 
 /**
- * Turns profiles into what the graph holds about them: a `ZAPS_VIA` edge (+ `zaps_via:` set)
+ * Turns profiles into what the graph holds about them: a `ZAPS_VIA` edge
  * to the key that signs each user's zap receipts, and each user's NIP-05 verification.
  *
  * Only users already in the graph are touched, and only what changed is looked up: an
@@ -45,7 +43,6 @@ data class Tally(
  */
 class ProfileResolver(
     private val graph: GraphStore,
-    private val store: KeyValueStore,
     private val lightning: LightningResolver,
     private val nip05: Nip05Verifier,
     private val nip05RecheckSeconds: Long,
@@ -59,8 +56,6 @@ class ProfileResolver(
      * not due again sooner, so the retry pass can't confirm what the profile pass just found.
      */
     private val confirmGapSeconds: Long = 12 * 3600,
-    /** How users are named in the worker's `zaps_via:` sets. */
-    private val setNames: SetNames,
 ) {
     private val log = LoggerFactory.getLogger(ProfileResolver::class.java)
 
@@ -223,10 +218,6 @@ class ProfileResolver(
 
     private fun writeLightning(rows: List<LightningWrite>) {
         if (rows.isEmpty()) return
-        // The worker's set first, then Neo4j: the graph is what marks a user settled, so a
-        // crash between leaves the user unsettled and the next run writes both again.
-        val names = setNames.of(rows.flatMap { listOfNotNull(it.pubkey, it.signer) }.distinct())
-        rows.forEach { store.setZapsVia(names.getValue(it.pubkey), it.signer?.let(names::getValue)) }
         graph.writeLightning(rows)
         tally.lightningResolved += rows.count { it.lnurl != null }
         tally.lightningCleared += rows.count { it.lnurl == null }

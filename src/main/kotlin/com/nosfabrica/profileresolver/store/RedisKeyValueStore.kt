@@ -5,8 +5,6 @@ import java.security.MessageDigest
 
 /**
  * Keys:
- * - `zaps_via:<pubkey>` — SET of the one key that signs that user's zap receipts. The forward set
- *   the GrapeRank worker reads, beside `designates:<pubkey>`.
  * - `lnurl:<sha256(url)>` — HASH of an address's answer, so it is fetched once.
  * - `resolver_domain:<domain>` — HASH of a domain's failures and when to ask it again.
  * - `profile_resolver:cursor` — when the last complete pass started.
@@ -93,23 +91,7 @@ class RedisKeyValueStore(
         pool.resource.use { it.set(LAST_FULL_PASS_KEY, epochSeconds.toString()) }
     }
 
-    override fun setZapsVia(
-        pubkey: String,
-        signer: String?,
-    ) {
-        pool.resource.use { redis ->
-            val key = ZAPS_VIA_PREFIX + pubkey
-            // Replaced whole, atomically: the worker never reads half of a change.
-            redis.multi().apply {
-                del(key)
-                if (signer != null) sadd(key, signer)
-                exec()
-            }
-        }
-    }
-
     companion object {
-        const val ZAPS_VIA_PREFIX = "zaps_via:"
         const val DOMAIN_PREFIX = "resolver_domain:"
         const val CURSOR_KEY = "profile_resolver:cursor"
         const val FULL_PASS_KEY = "profile_resolver:full_pass"

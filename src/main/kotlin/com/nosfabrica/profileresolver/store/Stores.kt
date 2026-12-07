@@ -99,15 +99,6 @@ interface KeyValueStore {
     fun lastFullPassAt(): Long?
 
     fun putLastFullPassAt(epochSeconds: Long)
-
-    /**
-     * Replaces `zaps_via:<name>`, the forward set the GrapeRank worker reads. Null clears it.
-     * Both are the users' names in the sets ([SetNames]): pubkeys, or User ids.
-     */
-    fun setZapsVia(
-        pubkey: String,
-        signer: String?,
-    )
 }
 
 /** A full pass in progress: it resumes after [after], the last pubkey it finished. */

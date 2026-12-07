@@ -41,7 +41,6 @@ The table is the contract; brainstorm_server owns its schema.
 
 | Key | Meaning |
 |---|---|
-| `zaps_via:<pubkey>` | SET holding the user's signer. The forward set the GrapeRank worker reads, beside `designates:<pubkey>`. |
 | `lnurl:<sha256(url)>` | HASH caching an address's answer (`status`, `signer`, `checked_at`, `url`). |
 | `resolver_domain:<domain>` | HASH of a failing domain's `failures` and `retry_at`. |
 | `profile_resolver:cursor` | Epoch seconds the last complete pass started. |
@@ -78,9 +77,6 @@ The table is the contract; brainstorm_server owns its schema.
      partial, and the mostr bridges' run to megabytes — so a name missing from a list is always
      asked for itself, and an empty, refused or oversized list costs one request and changes nothing.
 3. **Retries.** `PENDING` addresses and NIP-05s due a re-check are looked up again.
-
-Writes go to the worker's Redis set first, then Neo4j: the graph is what marks a user settled, so
-a crash between the two leaves the user unsettled and the next run writes both again.
 
 ## The outbound fetch
 
