@@ -33,7 +33,8 @@ private suspend fun run(
     config: Config,
     startedAt: Long,
 ) {
-    val userIds = config.scorecardDb.let { PostgresUserIds(it.jdbcUrl, it.user, it.password) }
+    val db = config.scorecardDb
+    val userIds = PostgresUserIds(db.jdbcUrl, db.user, db.password)
     Neo4jGraphStore(config.neo4jUrl, config.neo4jUsername, config.neo4jPassword, userIds).use { graph ->
         RedisKeyValueStore(config.redisHost, config.redisPort).use { store ->
             SearchRelayProfiles(config.searchRelayUrl).use { source ->
