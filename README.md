@@ -28,7 +28,7 @@ The other Brainstorm services depend on these names, so they are a contract.
 | `nip05` | The user's NIP-05 identifier, lowercased. |
 | `nip05_status` | `VERIFIED`; `SUSPECTED` (the domain lists the name under another key, seen once — re-checked at least 12 h later); `IMPERSONATION` (the same on two checks in a row); `NOT_LISTED` (the domain answered without the name, or a 404 or 410); `UNKNOWN` (a 403, redirect, unreadable answer, a non-key in `names`, or a refused URL — not the user's doing); or `PENDING` (domain down, or a 5xx). The GrapeRank worker zeroes `IMPERSONATION` and halves `NOT_LISTED` (brainstorm_server ADR 0006). |
 | `nip05_checked_at` | Epoch seconds of the last check. |
-| `user_id` on a zap signer | With `USER_IDS_ENABLED`: the signer's id from `nostr_user` (below). Set only where the node has none. |
+| `user_id` on a zap signer | The signer's id from `nostr_user` (below). Set only where the node has none. |
 
 **User ids.** A zap signer can be a key the graph has never seen, and it is scored, so the node
 this job creates for it needs a `user_id`. The id rule, the same for every writer of user nodes
@@ -41,7 +41,6 @@ The table is the contract; brainstorm_server owns its schema.
 
 | Key | Meaning |
 |---|---|
-| `zaps_via:<pubkey>` | SET holding the user's signer. The forward set the GrapeRank worker reads, beside `designates:<pubkey>`. |
 | `lnurl:<sha256(url)>` | HASH caching an address's answer (`status`, `signer`, `checked_at`, `url`). |
 | `resolver_domain:<domain>` | HASH of a failing domain's `failures` and `retry_at`. |
 | `profile_resolver:cursor` | Epoch seconds the last complete pass started. |
@@ -79,9 +78,6 @@ The table is the contract; brainstorm_server owns its schema.
      asked for itself, and an empty, refused or oversized list costs one request and changes nothing.
 3. **Retries.** `PENDING` addresses and NIP-05s due a re-check are looked up again.
 
-Writes go to the worker's Redis set first, then Neo4j: the graph is what marks a user settled, so
-a crash between the two leaves the user unsettled and the next run writes both again.
-
 ## The outbound fetch
 
 Addresses come from profiles anyone can write, so every GET is fenced: https on port 443 only, no
@@ -109,9 +105,7 @@ checked on their own; and the client never uses a proxy, which would bypass the 
 | `PER_DOMAIN_INTERVAL_MS` | `500` | |
 | `MAX_CONCURRENT_LOOKUPS` | `16` | |
 | `FULL_PASS_EVERY_DAYS` | `7` | `0` leaves full passes to the first run and `FULL` mode. |
-| `USER_IDS_ENABLED` | `false` | `true` gives new zap signers a `user_id`; the job then refuses to start without the five below. |
-| `SCORES_IN_POSTGRES` | `false` | `true` names users in `zaps_via:` by User id (key and member), as the server and the GrapeRank worker do with the same switch. Needs `USER_IDS_ENABLED`. |
-| `SCORECARD_DB_HOST`, `SCORECARD_DB_PORT`, `SCORECARD_DB_NAME`, `SCORECARD_DB_USER`, `SCORECARD_DB_PASSWORD` | — | The Scorecard database. Read only when ids are on. |
+| `SCORECARD_DB_HOST`, `SCORECARD_DB_PORT`, `SCORECARD_DB_NAME`, `SCORECARD_DB_USER`, `SCORECARD_DB_PASSWORD` | — | The Scorecard database: new zap signers get their `user_id` there. The job refuses to start without them. |
 
 `RESOLVER_IT=1 ./gradlew test` also runs `UserIdsIntegrationTest` against a real Neo4j and a
 Postgres that already holds `nostr_user` (`RESOLVER_IT_NEO4J`, `RESOLVER_IT_NEO4J_PASSWORD`,

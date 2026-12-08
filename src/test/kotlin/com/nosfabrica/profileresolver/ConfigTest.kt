@@ -3,7 +3,6 @@ package com.nosfabrica.profileresolver
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNull
 
 class ConfigTest {
     private val base =
@@ -24,34 +23,17 @@ class ConfigTest {
         )
 
     @Test
-    fun idsAreOffUnlessTurnedOn() {
-        assertNull(Config.fromEnv(base).scorecardDb)
-        // The connection alone does not turn them on: the chart passes it before ids are enabled.
-        assertNull(Config.fromEnv(base + scorecard).scorecardDb)
-        assertNull(Config.fromEnv(base + scorecard + ("USER_IDS_ENABLED" to "false")).scorecardDb)
-    }
-
-    @Test
-    fun idsOnReadTheScorecardConnection() {
-        val db = Config.fromEnv(base + scorecard + ("USER_IDS_ENABLED" to "true")).scorecardDb!!
+    fun readsTheScorecardConnection() {
+        val db = Config.fromEnv(base + scorecard).scorecardDb
         assertEquals("jdbc:postgresql://scorecard-postgres:5432/scorecard", db.jdbcUrl)
         assertEquals("postgres" to "pw", db.user to db.password)
     }
 
     @Test
-    fun idsOnWithoutAConnectionRefusesToStart() {
+    fun withoutAConnectionItRefusesToStart() {
         for (missing in scorecard.keys) {
-            val error = assertFailsWith<IllegalStateException> { Config.fromEnv(base + (scorecard - missing) + ("USER_IDS_ENABLED" to "true")) }
+            val error = assertFailsWith<IllegalStateException> { Config.fromEnv(base + (scorecard - missing)) }
             assertEquals("$missing is not set", error.message)
         }
-    }
-
-    @Test
-    fun setsAreNamedByUserIdOnlyWithScoresInPostgres() {
-        val ids = base + scorecard + ("USER_IDS_ENABLED" to "true")
-        assertEquals(false, Config.fromEnv(ids).setsByUserId)
-        assertEquals(true, Config.fromEnv(ids + ("SCORES_IN_POSTGRES" to "true")).setsByUserId)
-        val error = assertFailsWith<IllegalStateException> { Config.fromEnv(base + scorecard + ("SCORES_IN_POSTGRES" to "true")) }
-        assertEquals("SCORES_IN_POSTGRES needs USER_IDS_ENABLED", error.message)
     }
 }

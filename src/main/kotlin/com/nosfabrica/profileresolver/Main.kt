@@ -7,7 +7,6 @@ import com.nosfabrica.profileresolver.nip05.Nip05Verifier
 import com.nosfabrica.profileresolver.profiles.SearchRelayProfiles
 import com.nosfabrica.profileresolver.store.Neo4jGraphStore
 import com.nosfabrica.profileresolver.store.PostgresUserIds
-import com.nosfabrica.profileresolver.store.SetNames
 import com.nosfabrica.profileresolver.store.RedisKeyValueStore
 import kotlinx.coroutines.runBlocking
 import org.slf4j.LoggerFactory
@@ -34,7 +33,8 @@ private suspend fun run(
     config: Config,
     startedAt: Long,
 ) {
-    val userIds = config.scorecardDb?.let { PostgresUserIds(it.jdbcUrl, it.user, it.password) }
+    val db = config.scorecardDb
+    val userIds = PostgresUserIds(db.jdbcUrl, db.user, db.password)
     Neo4jGraphStore(config.neo4jUrl, config.neo4jUsername, config.neo4jPassword, userIds).use { graph ->
         RedisKeyValueStore(config.redisHost, config.redisPort).use { store ->
             SearchRelayProfiles(config.searchRelayUrl).use { source ->
@@ -43,11 +43,9 @@ private suspend fun run(
                 val resolver =
                     ProfileResolver(
                         graph = graph,
-                        store = store,
                         lightning = LightningResolver(http, gate, store),
                         nip05 = Nip05Verifier(http, gate),
                         nip05RecheckSeconds = config.nip05RecheckDays * 86_400,
-                        setNames = if (config.setsByUserId) SetNames.userIds(userIds!!) else SetNames.pubkeys,
                     )
                 ResolverJob(
                     config.mode,
