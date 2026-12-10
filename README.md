@@ -46,6 +46,7 @@ The table is the contract; brainstorm_server owns its schema.
 | `profile_resolver:cursor` | Epoch seconds the last complete pass started. |
 | `profile_resolver:full_pass` | HASH of an unfinished full pass (`started_at`, `after`): the next run resumes it. |
 | `profile_resolver:last_full_pass` | Epoch seconds the last finished full pass started. |
+| `profile_resolver:recheck_open` | HASH of unfinished re-check slices: slot to the last pubkey done. |
 
 ## How a run goes
 
@@ -71,16 +72,19 @@ The table is the contract; brainstorm_server owns its schema.
      in the run): that is a broken domain, not a crowd of impersonators.
    - **A settled NIP-05 is re-checked every 30 days, by pubkey slice**: domains add and drop
      names. Each night re-checks one slice, the first four hex digits of the pubkey in range
-     `epochDay mod 30`, whenever its names were last checked, so the re-checks never bunch up on
-     one night. The profile pass checks only new, changed and unsettled names. Each name is checked with
+     `epochDay mod 30`, so the re-checks never bunch up on one night. A name checked in the last
+     7 days is skipped until its slice comes round again. The profile pass checks only new, changed and unsettled names. Each name is checked with
      `?name=`, the form every domain we surveyed answers. A domain with 20 or more names due in a
      batch is first asked once per run for its whole list (the bare `nostr.json`, up to 2 MB), which
      then answers the names it holds. Few domains serve a usable one — of 40 surveyed (2026-10-27),
      the biggest (primal.net, fountain.fm) return an empty list, some refuse it, coinos.io's is
      partial, and the mostr bridges' run to megabytes — so a name missing from a list is always
      asked for itself, and an empty, refused or oversized list costs one request and changes nothing.
-3. **Retries.** `PENDING` addresses and NIP-05s, suspicions past the 12-hour gap, and the night's
-   re-check slice are looked up again.
+3. **Retries.** `PENDING` addresses and NIP-05s, and suspicions past the 12-hour gap, are looked
+   up again.
+4. **Re-checks.** The night's slice, then up to two slices earlier runs left unfinished, oldest
+   first, each resuming after the last page it finished. A run opens its night's slice as it
+   starts and drops it once the slice is done, so a run that dies at any step leaves it to the next.
 
 ## The outbound fetch
 

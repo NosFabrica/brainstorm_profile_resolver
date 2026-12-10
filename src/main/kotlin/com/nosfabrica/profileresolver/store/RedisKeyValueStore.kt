@@ -10,6 +10,7 @@ import java.security.MessageDigest
  * - `profile_resolver:cursor` — when the last complete pass started.
  * - `profile_resolver:full_pass` — HASH of an unfinished full pass (`started_at`, `after`).
  * - `profile_resolver:last_full_pass` — when the last finished full pass started.
+ * - `profile_resolver:recheck_open` — HASH of unfinished re-check slices, slot to the last pubkey done.
  */
 class RedisKeyValueStore(
     private val pool: JedisPool,
@@ -91,11 +92,24 @@ class RedisKeyValueStore(
         pool.resource.use { it.set(LAST_FULL_PASS_KEY, epochSeconds.toString()) }
     }
 
+    override fun openRechecks(): Map<Int, String> =
+        pool.resource.use { redis -> redis.hgetAll(RECHECK_OPEN_KEY).mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to v } }.toMap() }
+
+    override fun putOpenRecheck(
+        slot: Int,
+        after: String?,
+    ) {
+        pool.resource.use { redis ->
+            if (after == null) redis.hdel(RECHECK_OPEN_KEY, slot.toString()) else redis.hset(RECHECK_OPEN_KEY, slot.toString(), after)
+        }
+    }
+
     companion object {
         const val DOMAIN_PREFIX = "resolver_domain:"
         const val CURSOR_KEY = "profile_resolver:cursor"
         const val FULL_PASS_KEY = "profile_resolver:full_pass"
         const val LAST_FULL_PASS_KEY = "profile_resolver:last_full_pass"
+        const val RECHECK_OPEN_KEY = "profile_resolver:recheck_open"
 
         /** A `lud06` URL can be long; its hash keeps the key small. */
         fun addressKey(url: String): String {

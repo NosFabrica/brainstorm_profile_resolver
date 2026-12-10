@@ -20,6 +20,7 @@ class FakeStore : KeyValueStore {
     var cursorValue: Long? = null
     var fullPassValue: com.nosfabrica.profileresolver.store.FullPass? = null
     var lastFullPassValue: Long? = null
+    val openRechecksValue = mutableMapOf<Int, String>()
 
     override fun addressAnswer(url: String) = answers[url]
 
@@ -56,6 +57,15 @@ class FakeStore : KeyValueStore {
     override fun putLastFullPassAt(epochSeconds: Long) {
         lastFullPassValue = epochSeconds
     }
+
+    override fun openRechecks() = openRechecksValue.toMap()
+
+    override fun putOpenRecheck(
+        slot: Int,
+        after: String?,
+    ) {
+        if (after == null) openRechecksValue.remove(slot) else openRechecksValue[slot] = after
+    }
 }
 
 /** The graph as nodes with this job's fields and `ZAPS_VIA` targets. */
@@ -78,21 +88,27 @@ class FakeGraph(
         limit: Int,
     ) = users.values.filter { (it.lnurlStatus == LnStatus.PENDING || it.lnurlStatus == LnStatus.UNKNOWN) && it.pubkey > after }.sortedBy { it.pubkey }.take(limit)
 
-    override fun nip05Due(
-        recheck: PubkeyRange,
+    override fun nip05Unsettled(
         suspectedBefore: Long,
         after: String,
         limit: Int,
     ) = users.values
         .filter {
-            val at = it.nip05CheckedAt ?: 0
-            val settled = it.nip05Status != null && it.nip05Status != Nip05Status.PENDING && it.nip05Status != Nip05Status.SUSPECTED
             it.nip05 != null && it.pubkey > after &&
-                (
-                    it.nip05Status == Nip05Status.PENDING ||
-                        (it.nip05Status == Nip05Status.SUSPECTED && at <= suspectedBefore) ||
-                        (settled && it.pubkey in recheck)
-                )
+                (it.nip05Status == Nip05Status.PENDING || (it.nip05Status == Nip05Status.SUSPECTED && (it.nip05CheckedAt ?: 0) <= suspectedBefore))
+        }
+        .sortedBy { it.pubkey }
+        .take(limit)
+
+    override fun nip05Settled(
+        range: PubkeyRange,
+        checkedBefore: Long,
+        after: String,
+        limit: Int,
+    ) = users.values
+        .filter {
+            val settled = it.nip05Status != null && it.nip05Status != Nip05Status.PENDING && it.nip05Status != Nip05Status.SUSPECTED
+            it.nip05 != null && settled && it.pubkey > after && it.pubkey in range && (it.nip05CheckedAt ?: 0) <= checkedBefore
         }
         .sortedBy { it.pubkey }
         .take(limit)

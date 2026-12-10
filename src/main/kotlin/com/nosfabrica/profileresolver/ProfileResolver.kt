@@ -55,6 +55,8 @@ class ProfileResolver(
      * not due again sooner, so the retry pass can't confirm what the profile pass just found.
      */
     private val confirmGapSeconds: Long = 12 * 3600,
+    /** A settled name checked more recently than this is skipped by its slice. */
+    private val recheckMinAgeSeconds: Long = 7 * 86_400,
 ) {
     private val log = LoggerFactory.getLogger(ProfileResolver::class.java)
 
@@ -104,7 +106,7 @@ class ProfileResolver(
         }
     }
 
-    /** Lightning lookups a down domain left pending, pending and suspected NIP-05s, and tonight's re-check slice. */
+    /** Lightning lookups a down domain left pending, and pending and suspected NIP-05s. */
     suspend fun retryDue(pageSize: Int = 500) {
         var after = ""
         while (true) {
@@ -116,19 +118,38 @@ class ProfileResolver(
             after = page.last().pubkey
         }
         after = ""
-        val recheck = RecheckSlice.of(nowSeconds() / 86_400)
         while (true) {
-            val page = graph.nip05Due(recheck, nowSeconds() - confirmGapSeconds, after, pageSize)
+            val page = graph.nip05Unsettled(nowSeconds() - confirmGapSeconds, after, pageSize)
             if (page.isEmpty()) break
-            coroutineScope {
-                val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
-                nip05.prefetch(due.map { it.second })
-                val checks = due.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }.awaitAll()
-                writeNip05(settle(due.map { it.first }.zip(checks)))
-            }
+            verifyNip05(page)
             after = page.last().pubkey
         }
     }
+
+    /** Re-checks the settled names in [range] after [after], reporting each finished page's last pubkey. */
+    suspend fun recheck(
+        range: PubkeyRange,
+        after: String,
+        pageSize: Int = 500,
+        finished: (String) -> Unit = {},
+    ) {
+        var from = after
+        while (true) {
+            val page = graph.nip05Settled(range, nowSeconds() - recheckMinAgeSeconds, from, pageSize)
+            if (page.isEmpty()) break
+            verifyNip05(page)
+            from = page.last().pubkey
+            finished(from)
+        }
+    }
+
+    private suspend fun verifyNip05(page: List<UserState>) =
+        coroutineScope {
+            val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
+            nip05.prefetch(due.map { it.second })
+            val checks = due.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }.awaitAll()
+            writeNip05(settle(due.map { it.first }.zip(checks)))
+        }
 
     /**
      * Ends the run: a domain doubted only once its names had come in across many batches

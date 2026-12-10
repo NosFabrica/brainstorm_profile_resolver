@@ -15,7 +15,9 @@ data class PubkeyRange(
 object RecheckSlice {
     const val DAYS = 30
 
-    fun of(epochDay: Long) = rangeOf(Math.floorMod(epochDay, DAYS.toLong()).toInt())
+    fun slotOf(epochDay: Long) = Math.floorMod(epochDay, DAYS.toLong()).toInt()
+
+    fun of(epochDay: Long) = rangeOf(slotOf(epochDay))
 
     /** Bounds on the first four hex digits: a range lookup on the pubkey index. */
     fun rangeOf(slot: Int): PubkeyRange {

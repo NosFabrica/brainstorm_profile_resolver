@@ -101,6 +101,15 @@ interface KeyValueStore {
     fun lastFullPassAt(): Long?
 
     fun putLastFullPassAt(epochSeconds: Long)
+
+    /** Re-check slices begun and not finished: slot to the last pubkey done. */
+    fun openRechecks(): Map<Int, String>
+
+    /** Saves a slice's progress; null when it is done. */
+    fun putOpenRecheck(
+        slot: Int,
+        after: String?,
+    )
 }
 
 /** A full pass in progress: it resumes after [after], the last pubkey it finished. */
@@ -153,13 +162,17 @@ interface GraphStore {
         limit: Int,
     ): List<UserState>
 
-    /**
-     * Users whose NIP-05 is pending, suspected and last checked at or before [suspectedBefore], or
-     * settled with a pubkey in [recheck]; after [after].
-     */
-    fun nip05Due(
-        recheck: PubkeyRange,
+    /** Users whose NIP-05 is pending, or suspected and last checked at or before [suspectedBefore]; after [after]. */
+    fun nip05Unsettled(
         suspectedBefore: Long,
+        after: String,
+        limit: Int,
+    ): List<UserState>
+
+    /** Users with a settled NIP-05 and a pubkey in [range], last checked at or before [checkedBefore]; after [after]. */
+    fun nip05Settled(
+        range: PubkeyRange,
+        checkedBefore: Long,
         after: String,
         limit: Int,
     ): List<UserState>

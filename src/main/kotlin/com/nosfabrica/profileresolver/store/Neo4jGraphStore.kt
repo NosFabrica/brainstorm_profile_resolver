@@ -66,27 +66,44 @@ class Neo4jGraphStore(
             mapOf("after" to after, "limit" to limit),
         )
 
-    override fun nip05Due(
-        recheck: PubkeyRange,
+    override fun nip05Unsettled(
         suspectedBefore: Long,
         after: String,
         limit: Int,
     ): List<UserState> =
         read(
             """
-            MATCH (u:NostrUser) WHERE u.nip05 IS NOT NULL AND u.pubkey > ${'$'}after
-              AND (u.nip05_status = 'PENDING'
-                   OR (u.nip05_status = 'SUSPECTED' AND u.nip05_checked_at <= ${'$'}suspectedBefore)
-                   OR (NOT u.nip05_status IN ['PENDING', 'SUSPECTED']
-                       AND u.pubkey >= ${'$'}from AND (${'$'}until IS NULL OR u.pubkey < ${'$'}until)))
+            MATCH (u:NostrUser) WHERE u.nip05_status IN ['PENDING', 'SUSPECTED'] AND u.pubkey > ${'$'}after
+              AND u.nip05 IS NOT NULL
+              AND (u.nip05_status = 'PENDING' OR u.nip05_checked_at <= ${'$'}suspectedBefore)
+            RETURN u.pubkey AS pubkey, u.lnurl AS lnurl, u.lnurl_status AS lnurl_status,
+                   u.nip05 AS nip05, u.nip05_status AS nip05_status, u.nip05_checked_at AS nip05_checked_at
+            ORDER BY u.pubkey LIMIT ${'$'}limit
+            """,
+            mapOf("suspectedBefore" to suspectedBefore, "after" to after, "limit" to limit),
+        )
+
+    override fun nip05Settled(
+        range: PubkeyRange,
+        checkedBefore: Long,
+        after: String,
+        limit: Int,
+    ): List<UserState> =
+        read(
+            """
+            MATCH (u:NostrUser) WHERE u.pubkey > ${'$'}after AND u.pubkey >= ${'$'}from AND u.pubkey < ${'$'}until
+              AND u.nip05 IS NOT NULL AND u.nip05_status IS NOT NULL
+              AND NOT u.nip05_status IN ['PENDING', 'SUSPECTED']
+              AND (u.nip05_checked_at IS NULL OR u.nip05_checked_at <= ${'$'}checkedBefore)
             RETURN u.pubkey AS pubkey, u.lnurl AS lnurl, u.lnurl_status AS lnurl_status,
                    u.nip05 AS nip05, u.nip05_status AS nip05_status, u.nip05_checked_at AS nip05_checked_at
             ORDER BY u.pubkey LIMIT ${'$'}limit
             """,
             mapOf(
-                "from" to recheck.from,
-                "until" to recheck.until,
-                "suspectedBefore" to suspectedBefore,
+                "from" to range.from,
+                // Above every hex pubkey: an open end stays a plain range on the index.
+                "until" to (range.until ?: "g"),
+                "checkedBefore" to checkedBefore,
                 "after" to after,
                 "limit" to limit,
             ),

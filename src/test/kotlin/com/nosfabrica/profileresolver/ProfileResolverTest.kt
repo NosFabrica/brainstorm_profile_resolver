@@ -140,20 +140,98 @@ class ProfileResolverTest {
             assertEquals(1, s.scripted.asked.size, "fresh: not asked again")
         }
 
+    private val bobUrl = "https://example.com/.well-known/nostr.json?name=bob"
+
     private fun bobsNight() = (0L until RecheckSlice.DAYS).first { bob in RecheckSlice.of(it) }
 
+    private fun settledBob(
+        day: Long,
+        checkedDaysAgo: Long,
+    ) = Setup(mapOf(bobUrl to names("bob" to bob)), listOf(bob), day * 86_400).also { s ->
+        s.graph.users[bob] =
+            s.graph.users[bob]!!.copy(nip05 = "bob@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = (day - checkedDaysAgo) * 86_400)
+        s.store.cursorValue = day * 86_400 - 86_400
+        s.store.lastFullPassValue = day * 86_400 - 86_400
+    }
+
+    private suspend fun Setup.night(day: Long) = ResolverJob(Config.Mode.INCREMENTAL, graph, store, source(), resolver).run(startedAt = day * 86_400)
+
     @Test
-    fun aSettledNip05IsRecheckedOnlyOnItsNightWhateverItsAge() =
+    fun aSettledNip05IsRecheckedOnlyOnItsNight() =
         runTest {
-            val url = "https://example.com/.well-known/nostr.json?name=bob"
             val night = bobsNight()
             for ((day, asked) in listOf(night + 1 to 0, night to 1, night + RecheckSlice.DAYS to 1)) {
-                val s = Setup(mapOf(url to names("bob" to bob)), listOf(bob), day * 86_400)
-                // Checked the night before: still re-checked on its own night.
-                s.graph.users[bob] = s.graph.users[bob]!!.copy(nip05 = "bob@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = day * 86_400 - 86_400)
-                s.resolver.retryDue()
+                val s = settledBob(day, checkedDaysAgo = 8)
+                s.night(day)
                 assertEquals(asked, s.scripted.asked.size, "day $day")
+                assertEquals(emptyMap(), s.store.openRechecksValue)
             }
+        }
+
+    @Test
+    fun aNip05CheckedWithinAWeekWaitsForItsNextNight() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night, checkedDaysAgo = 6)
+            s.night(night)
+            assertEquals(emptyList(), s.scripted.asked)
+        }
+
+    @Test
+    fun anUnfinishedSliceResumesTheNextNight() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 1, checkedDaysAgo = 8)
+            s.store.openRechecksValue[RecheckSlice.slotOf(night)] = ""
+            s.night(night + 1)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.openRechecksValue)
+        }
+
+    @Test
+    fun aResumedSliceSkipsWhatItFinished() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 1, checkedDaysAgo = 8)
+            s.store.openRechecksValue[RecheckSlice.slotOf(night)] = bob
+            s.night(night + 1)
+            assertEquals(emptyList(), s.scripted.asked)
+        }
+
+    @Test
+    fun aRunThatDiesBeforeItsRecheckStillOpensTonightsSlice() =
+        runTest {
+            val s = Setup(emptyMap(), listOf(alice), now)
+            val src =
+                object : ProfileSource {
+                    override suspend fun changedSince(since: Long) = error("killed")
+
+                    override suspend fun byAuthors(pubkeys: List<String>) = error("killed")
+                }
+            runCatching { ResolverJob(Config.Mode.INCREMENTAL, s.graph, s.store, src, s.resolver).run(startedAt = now) }
+            assertEquals(mapOf(RecheckSlice.slotOf(now / 86_400) to ""), s.store.openRechecksValue)
+        }
+
+    @Test
+    fun aSliceSavesItsProgress() =
+        runTest {
+            val pubkeys = listOf("1", "2").map { it.padStart(64, '0') }
+            val s = Setup(mapOf("https://example.com/.well-known/nostr.json?name=x" to names("x" to pubkeys[0])), pubkeys, 0)
+            pubkeys.forEach { s.graph.users[it] = s.graph.users[it]!!.copy(nip05 = "x@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = -8 * 86_400) }
+            val saved = mutableListOf<String>()
+            s.resolver.recheck(RecheckSlice.rangeOf(0), "", pageSize = 1) { saved += it }
+            assertEquals(pubkeys, saved)
+        }
+
+    @Test
+    fun atMostThreeSlicesRunInANight() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 10, checkedDaysAgo = 8)
+            (0L..8L).forEach { s.store.openRechecksValue[RecheckSlice.slotOf(night + it)] = "" }
+            s.night(night + 10)
+            assertEquals(7, s.store.openRechecksValue.size, "today and the two oldest are done")
+            assertEquals(listOf(bobUrl), s.scripted.asked, "bob's slice is the oldest open one")
         }
 
     @Test
