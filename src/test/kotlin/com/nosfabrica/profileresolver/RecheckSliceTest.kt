@@ -17,6 +17,13 @@ class RecheckSliceTest {
     }
 
     @Test
+    fun aSlotsLastNightIsTheLatestNightThatIsItsOwn() {
+        val day = 2_000_000_000L / 86_400
+        assertEquals(day, RecheckSlice.lastNight(RecheckSlice.slotOf(day), day))
+        assertEquals(day - 29, RecheckSlice.lastNight(RecheckSlice.slotOf(day + 1), day))
+    }
+
+    @Test
     fun eachSliceComesRoundEvery30DaysWhateverTheMonth() {
         val day = 2_000_000_000L / 86_400
         assertEquals(RecheckSlice.of(day), RecheckSlice.of(day + 30))

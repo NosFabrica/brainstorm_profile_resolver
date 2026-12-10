@@ -20,7 +20,8 @@ class FakeStore : KeyValueStore {
     var cursorValue: Long? = null
     var fullPassValue: com.nosfabrica.profileresolver.store.FullPass? = null
     var lastFullPassValue: Long? = null
-    val openRechecksValue = mutableMapOf<Int, String>()
+    val slicePassesValue = mutableMapOf<Int, String>()
+    val lastSlicePassesValue = mutableMapOf<Int, Long>()
 
     override fun addressAnswer(url: String) = answers[url]
 
@@ -58,13 +59,22 @@ class FakeStore : KeyValueStore {
         lastFullPassValue = epochSeconds
     }
 
-    override fun openRechecks() = openRechecksValue.toMap()
+    override fun slicePasses() = slicePassesValue.toMap()
 
-    override fun putOpenRecheck(
+    override fun putSlicePass(
         slot: Int,
         after: String?,
     ) {
-        if (after == null) openRechecksValue.remove(slot) else openRechecksValue[slot] = after
+        if (after == null) slicePassesValue.remove(slot) else slicePassesValue[slot] = after
+    }
+
+    override fun lastSlicePasses() = lastSlicePassesValue.toMap()
+
+    override fun putLastSlicePass(
+        slot: Int,
+        epochDay: Long,
+    ) {
+        lastSlicePassesValue[slot] = epochDay
     }
 }
 

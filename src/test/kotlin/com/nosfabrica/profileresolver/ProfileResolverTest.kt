@@ -164,7 +164,7 @@ class ProfileResolverTest {
                 val s = settledBob(day, checkedDaysAgo = 8)
                 s.night(day)
                 assertEquals(asked, s.scripted.asked.size, "day $day")
-                assertEquals(emptyMap(), s.store.openRechecksValue)
+                assertEquals(emptyMap(), s.store.slicePassesValue)
             }
         }
 
@@ -182,10 +182,10 @@ class ProfileResolverTest {
         runTest {
             val night = bobsNight()
             val s = settledBob(night + 1, checkedDaysAgo = 8)
-            s.store.openRechecksValue[RecheckSlice.slotOf(night)] = ""
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = ""
             s.night(night + 1)
             assertEquals(listOf(bobUrl), s.scripted.asked)
-            assertEquals(emptyMap(), s.store.openRechecksValue)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
         }
 
     @Test
@@ -193,7 +193,7 @@ class ProfileResolverTest {
         runTest {
             val night = bobsNight()
             val s = settledBob(night + 1, checkedDaysAgo = 8)
-            s.store.openRechecksValue[RecheckSlice.slotOf(night)] = bob
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = bob
             s.night(night + 1)
             assertEquals(emptyList(), s.scripted.asked)
         }
@@ -209,7 +209,31 @@ class ProfileResolverTest {
                     override suspend fun byAuthors(pubkeys: List<String>) = error("killed")
                 }
             runCatching { ResolverJob(Config.Mode.INCREMENTAL, s.graph, s.store, src, s.resolver).run(startedAt = now) }
-            assertEquals(mapOf(RecheckSlice.slotOf(now / 86_400) to ""), s.store.openRechecksValue)
+            assertEquals(mapOf(RecheckSlice.slotOf(now / 86_400) to ""), s.store.slicePassesValue)
+        }
+
+    @Test
+    fun theFirstRunOpensOnlyTonightsSliceAndRecordsItsPass() =
+        runTest {
+            val night = bobsNight() + 300
+            val s = settledBob(night, checkedDaysAgo = 8)
+            s.night(night)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
+            assertEquals(night, s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)])
+            assertEquals(RecheckSlice.DAYS, s.store.lastSlicePassesValue.size)
+        }
+
+    @Test
+    fun aSliceWhoseNightWasMissedIsCaughtUp() =
+        runTest {
+            val night = bobsNight() + 300
+            val s = settledBob(night + 2, checkedDaysAgo = 8)
+            (0 until RecheckSlice.DAYS).forEach { s.store.lastSlicePassesValue[it] = RecheckSlice.lastNight(it, night + 2) }
+            s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)] = night - RecheckSlice.DAYS
+            s.night(night + 2)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(night + 2, s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)])
         }
 
     @Test
@@ -228,9 +252,9 @@ class ProfileResolverTest {
         runTest {
             val night = bobsNight()
             val s = settledBob(night + 10, checkedDaysAgo = 8)
-            (0L..8L).forEach { s.store.openRechecksValue[RecheckSlice.slotOf(night + it)] = "" }
+            (0L..8L).forEach { s.store.slicePassesValue[RecheckSlice.slotOf(night + it)] = "" }
             s.night(night + 10)
-            assertEquals(7, s.store.openRechecksValue.size, "today and the two oldest are done")
+            assertEquals(7, s.store.slicePassesValue.size, "tonight's and the two oldest are done")
             assertEquals(listOf(bobUrl), s.scripted.asked, "bob's slice is the oldest open one")
         }
 

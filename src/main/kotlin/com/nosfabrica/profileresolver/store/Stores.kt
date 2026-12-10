@@ -102,13 +102,21 @@ interface KeyValueStore {
 
     fun putLastFullPassAt(epochSeconds: Long)
 
-    /** Re-check slices begun and not finished: slot to the last pubkey done. */
-    fun openRechecks(): Map<Int, String>
+    /** Slice passes begun and not finished: slot to the last pubkey done. */
+    fun slicePasses(): Map<Int, String>
 
-    /** Saves a slice's progress; null when it is done. */
-    fun putOpenRecheck(
+    /** Saves a slice pass's progress; null when it is done. */
+    fun putSlicePass(
         slot: Int,
         after: String?,
+    )
+
+    /** Slot to the epoch day its last slice pass finished. */
+    fun lastSlicePasses(): Map<Int, Long>
+
+    fun putLastSlicePass(
+        slot: Int,
+        epochDay: Long,
     )
 }
 

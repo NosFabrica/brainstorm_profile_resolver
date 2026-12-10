@@ -46,7 +46,8 @@ The table is the contract; brainstorm_server owns its schema.
 | `profile_resolver:cursor` | Epoch seconds the last complete pass started. |
 | `profile_resolver:full_pass` | HASH of an unfinished full pass (`started_at`, `after`): the next run resumes it. |
 | `profile_resolver:last_full_pass` | Epoch seconds the last finished full pass started. |
-| `profile_resolver:recheck_open` | HASH of unfinished re-check slices: slot to the last pubkey done. |
+| `profile_resolver:slice_pass` | HASH of unfinished slice passes: slot to the last pubkey done (`""` = not started). |
+| `profile_resolver:last_slice_pass` | HASH of slot to the epoch day its last slice pass finished. |
 
 ## How a run goes
 
@@ -82,9 +83,11 @@ The table is the contract; brainstorm_server owns its schema.
      asked for itself, and an empty, refused or oversized list costs one request and changes nothing.
 3. **Retries.** `PENDING` addresses and NIP-05s, and suspicions past the 12-hour gap, are looked
    up again.
-4. **Re-checks.** The night's slice, then up to two slices earlier runs left unfinished, oldest
-   first, each resuming after the last page it finished. A run opens its night's slice as it
-   starts and drops it once the slice is done, so a run that dies at any step leaves it to the next.
+4. **Slice passes.** As it starts, a run opens every slice whose night has come since its last
+   pass: tonight's, and any whose night was missed or whose run died. It then does tonight's
+   slice and up to two of the others, oldest first, each resuming after the last page it
+   finished. A finished slice is dropped from `slice_pass` and its day written to
+   `last_slice_pass`.
 
 ## The outbound fetch
 

@@ -19,6 +19,12 @@ object RecheckSlice {
 
     fun of(epochDay: Long) = rangeOf(slotOf(epochDay))
 
+    /** The latest night up to [epochDay] that is [slot]'s. */
+    fun lastNight(
+        slot: Int,
+        epochDay: Long,
+    ) = epochDay - Math.floorMod(epochDay - slot, DAYS.toLong())
+
     /** Bounds on the first four hex digits: a range lookup on the pubkey index. */
     fun rangeOf(slot: Int): PubkeyRange {
         require(slot in 0 until DAYS) { "slot $slot of $DAYS" }
