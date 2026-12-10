@@ -79,15 +79,20 @@ class FakeGraph(
     ) = users.values.filter { (it.lnurlStatus == LnStatus.PENDING || it.lnurlStatus == LnStatus.UNKNOWN) && it.pubkey > after }.sortedBy { it.pubkey }.take(limit)
 
     override fun nip05Due(
-        checkedBefore: Long,
+        recheck: PubkeyRange,
         suspectedBefore: Long,
         after: String,
         limit: Int,
     ) = users.values
         .filter {
             val at = it.nip05CheckedAt ?: 0
+            val settled = it.nip05Status != null && it.nip05Status != Nip05Status.PENDING && it.nip05Status != Nip05Status.SUSPECTED
             it.nip05 != null && it.pubkey > after &&
-                (it.nip05Status == Nip05Status.PENDING || at < checkedBefore || (it.nip05Status == Nip05Status.SUSPECTED && at <= suspectedBefore))
+                (
+                    it.nip05Status == Nip05Status.PENDING ||
+                        (it.nip05Status == Nip05Status.SUSPECTED && at <= suspectedBefore) ||
+                        (settled && it.pubkey in recheck)
+                )
         }
         .sortedBy { it.pubkey }
         .take(limit)

@@ -37,7 +37,6 @@ class ProfileResolverTest {
                 graph = graph,
                 lightning = LightningResolver(scripted.http, DomainGate(store, 0, 8, { now }), store, { now }),
                 nip05 = Nip05Verifier(scripted.http, DomainGate(store, 0, 8, { now })),
-                nip05RecheckSeconds = 30 * 86_400,
                 nowSeconds = { now },
             )
     }
@@ -139,6 +138,32 @@ class ProfileResolverTest {
             s.resolver.process(listOf(p))
             s.resolver.retryDue()
             assertEquals(1, s.scripted.asked.size, "fresh: not asked again")
+        }
+
+    private fun bobsNight() = (0L until RecheckSlice.DAYS).first { bob in RecheckSlice.of(it) }
+
+    @Test
+    fun aSettledNip05IsRecheckedOnlyOnItsNightWhateverItsAge() =
+        runTest {
+            val url = "https://example.com/.well-known/nostr.json?name=bob"
+            val night = bobsNight()
+            for ((day, asked) in listOf(night + 1 to 0, night to 1, night + RecheckSlice.DAYS to 1)) {
+                val s = Setup(mapOf(url to names("bob" to bob)), listOf(bob), day * 86_400)
+                // Checked the night before: still re-checked on its own night.
+                s.graph.users[bob] = s.graph.users[bob]!!.copy(nip05 = "bob@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = day * 86_400 - 86_400)
+                s.resolver.retryDue()
+                assertEquals(asked, s.scripted.asked.size, "day $day")
+            }
+        }
+
+    @Test
+    fun aFullPassLeavesAnOldSettledNip05ToItsSlice() =
+        runTest {
+            val url = "https://example.com/.well-known/nostr.json?name=bob"
+            val s = Setup(mapOf(url to names("bob" to bob)), listOf(bob), now)
+            s.graph.users[bob] = s.graph.users[bob]!!.copy(nip05 = "bob@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = 0)
+            s.resolver.process(listOf(profile(bob, """{"nip05":"bob@example.com"}""")))
+            assertEquals(emptyList(), s.scripted.asked)
         }
 
     @Test

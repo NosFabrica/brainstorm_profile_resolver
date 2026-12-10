@@ -69,14 +69,18 @@ The table is the contract; brainstorm_server owns its schema.
      check at least 12 hours later agrees. A domain that names someone else for at least 10 of a run's
      checks, and at least half of them, is doubted instead (`UNKNOWN`, including suspicions written earlier
      in the run): that is a broken domain, not a crowd of impersonators.
-   - **NIP-05s are re-checked monthly**: domains add and drop names. Each name is checked with
+   - **A settled NIP-05 is re-checked every 30 days, by pubkey slice**: domains add and drop
+     names. Each night re-checks one slice, the first four hex digits of the pubkey in range
+     `epochDay mod 30`, whenever its names were last checked, so the re-checks never bunch up on
+     one night. The profile pass checks only new, changed and unsettled names. Each name is checked with
      `?name=`, the form every domain we surveyed answers. A domain with 20 or more names due in a
      batch is first asked once per run for its whole list (the bare `nostr.json`, up to 2 MB), which
      then answers the names it holds. Few domains serve a usable one — of 40 surveyed (2026-10-27),
      the biggest (primal.net, fountain.fm) return an empty list, some refuse it, coinos.io's is
      partial, and the mostr bridges' run to megabytes — so a name missing from a list is always
      asked for itself, and an empty, refused or oversized list costs one request and changes nothing.
-3. **Retries.** `PENDING` addresses and NIP-05s due a re-check are looked up again.
+3. **Retries.** `PENDING` addresses and NIP-05s, suspicions past the 12-hour gap, and the night's
+   re-check slice are looked up again.
 
 ## The outbound fetch
 
@@ -101,7 +105,6 @@ checked on their own; and the client never uses a proxy, which would bypass the 
 | `REDIS_HOST`, `REDIS_PORT` | — | |
 | `SEARCH_RELAY_URL` | `wss://search.brainstorm.world` | |
 | `RESOLVER_MODE` | `INCREMENTAL` | `FULL` re-reads every graph user's profile. |
-| `NIP05_RECHECK_DAYS` | `30` | |
 | `PER_DOMAIN_INTERVAL_MS` | `500` | |
 | `MAX_CONCURRENT_LOOKUPS` | `16` | |
 | `FULL_PASS_EVERY_DAYS` | `7` | `0` leaves full passes to the first run and `FULL` mode. |

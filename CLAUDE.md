@@ -22,6 +22,8 @@ tables are a contract with `brainstorm_server` and `brainstorm_graperank_algorit
 - **Every request to a user-supplied host goes through `FencedHttp` and `DomainGate`.** Never a
   bare OkHttp call: the fence is the SSRF protection and the gate is what keeps us polite.
 - **Only touch users already in the graph.** Profile authors outside it are counted and skipped.
+- **A settled NIP-05 is re-checked only in its nightly slice** (`RecheckSlice`, epoch day mod 30),
+  never by `checked_at`: names checked on one night would all come due on one night again.
 - **A lightning answer is fetched once.** Don't add a periodic refresh of settled addresses
   without measuring that signers actually rotate.
 - **A node this job creates gets its `user_id` by the id rule** (README, "User ids"): the id is

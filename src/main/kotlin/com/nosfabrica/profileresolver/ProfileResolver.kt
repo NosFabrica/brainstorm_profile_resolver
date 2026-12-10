@@ -45,7 +45,6 @@ class ProfileResolver(
     private val graph: GraphStore,
     private val lightning: LightningResolver,
     private val nip05: Nip05Verifier,
-    private val nip05RecheckSeconds: Long,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     /** A domain with at least this many "listed to another key" answers in a run... */
     private val doubtMinimum: Int = 10,
@@ -105,7 +104,7 @@ class ProfileResolver(
         }
     }
 
-    /** Lightning lookups a down domain left pending, and NIP-05s due a re-check. */
+    /** Lightning lookups a down domain left pending, pending and suspected NIP-05s, and tonight's re-check slice. */
     suspend fun retryDue(pageSize: Int = 500) {
         var after = ""
         while (true) {
@@ -117,9 +116,9 @@ class ProfileResolver(
             after = page.last().pubkey
         }
         after = ""
-        val checkedBefore = nowSeconds() - nip05RecheckSeconds
+        val recheck = RecheckSlice.of(nowSeconds() / 86_400)
         while (true) {
-            val page = graph.nip05Due(checkedBefore, nowSeconds() - confirmGapSeconds, after, pageSize)
+            val page = graph.nip05Due(recheck, nowSeconds() - confirmGapSeconds, after, pageSize)
             if (page.isEmpty()) break
             coroutineScope {
                 val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
@@ -206,15 +205,13 @@ class ProfileResolver(
         }
     }
 
-    /** Pending, a suspicion old enough to confirm, or settled longer ago than the re-check window. */
-    private fun nip05Due(user: UserState): Boolean {
-        val checkedAt = user.nip05CheckedAt ?: 0
-        return when (user.nip05Status) {
+    /** Unsettled: a settled name waits for its re-check slice, even when a full pass walks past it. */
+    private fun nip05Due(user: UserState): Boolean =
+        when (user.nip05Status) {
             null, Nip05Status.PENDING -> true
-            Nip05Status.SUSPECTED -> checkedAt <= nowSeconds() - confirmGapSeconds
-            else -> checkedAt < nowSeconds() - nip05RecheckSeconds
+            Nip05Status.SUSPECTED -> (user.nip05CheckedAt ?: 0) <= nowSeconds() - confirmGapSeconds
+            else -> false
         }
-    }
 
     private fun writeLightning(rows: List<LightningWrite>) {
         if (rows.isEmpty()) return

@@ -45,7 +45,6 @@ private suspend fun run(
                         graph = graph,
                         lightning = LightningResolver(http, gate, store),
                         nip05 = Nip05Verifier(http, gate),
-                        nip05RecheckSeconds = config.nip05RecheckDays * 86_400,
                     )
                 ResolverJob(
                     config.mode,

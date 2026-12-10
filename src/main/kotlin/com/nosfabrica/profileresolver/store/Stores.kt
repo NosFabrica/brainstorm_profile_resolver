@@ -1,5 +1,7 @@
 package com.nosfabrica.profileresolver.store
 
+import com.nosfabrica.profileresolver.PubkeyRange
+
 /** How a domain has been answering. Shared by the lightning and NIP-05 lookups. */
 data class DomainHealth(
     val failures: Int,
@@ -64,7 +66,7 @@ enum class Nip05Status {
     PENDING,
     ;
 
-    /** Settled until the monthly re-check. `SUSPECTED` is not: it is confirmed or cleared next run. */
+    /** Settled until its re-check slice comes round. `SUSPECTED` is not: it is confirmed or cleared next run. */
     val isFinal get() = this != PENDING && this != SUSPECTED
 }
 
@@ -152,11 +154,11 @@ interface GraphStore {
     ): List<UserState>
 
     /**
-     * Users whose NIP-05 is pending, suspected and last checked before [suspectedBefore], or last
-     * checked before [checkedBefore]; after [after].
+     * Users whose NIP-05 is pending, suspected and last checked at or before [suspectedBefore], or
+     * settled with a pubkey in [recheck]; after [after].
      */
     fun nip05Due(
-        checkedBefore: Long,
+        recheck: PubkeyRange,
         suspectedBefore: Long,
         after: String,
         limit: Int,
