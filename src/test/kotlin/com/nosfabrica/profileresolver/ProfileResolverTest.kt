@@ -199,17 +199,20 @@ class ProfileResolverTest {
         }
 
     @Test
-    fun aRunThatDiesBeforeItsRecheckStillOpensTonightsSlice() =
+    fun aProfilePassThatDiesCannotHoldUpTonightsSlice() =
         runTest {
-            val s = Setup(emptyMap(), listOf(alice), now)
+            val night = bobsNight()
+            val s = settledBob(night, checkedDaysAgo = 8)
+            s.store.lastFullPassValue = null
             val src =
                 object : ProfileSource {
                     override suspend fun changedSince(since: Long) = error("killed")
 
                     override suspend fun byAuthors(pubkeys: List<String>) = error("killed")
                 }
-            runCatching { ResolverJob(Config.Mode.INCREMENTAL, s.graph, s.store, src, s.resolver).run(startedAt = now) }
-            assertEquals(mapOf(RecheckSlice.slotOf(now / 86_400) to ""), s.store.slicePassesValue)
+            runCatching { ResolverJob(Config.Mode.INCREMENTAL, s.graph, s.store, src, s.resolver).run(startedAt = night * 86_400) }
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
         }
 
     @Test

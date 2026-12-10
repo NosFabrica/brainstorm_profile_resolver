@@ -8,11 +8,12 @@ import org.slf4j.LoggerFactory
 
 /**
  * One nightly run:
- * 1. profiles — a full pass over every graph user's profile, or only those changed since the
+ * 1. slice passes — tonight's slice of settled NIP-05s, then up to [maxSlicePasses] - 1 slices
+ *    left unfinished or missed, oldest first, each resuming where it stopped; first, so a long
+ *    full pass can't hold them up;
+ * 2. profiles — a full pass over every graph user's profile, or only those changed since the
  *    last complete pass;
- * 2. retries — lightning lookups a down domain left pending, and pending or suspected NIP-05s;
- * 3. slice passes — tonight's slice of settled NIP-05s, then up to [maxSlicePasses] - 1 slices
- *    left unfinished or missed, oldest first, each resuming where it stopped.
+ * 3. retries — lightning lookups a down domain left pending, and pending or suspected NIP-05s.
  *
  * A full pass runs on the first run, in FULL mode, and every [fullPassEverySeconds]: the
  * incremental walk sees only changed profiles, so a user who joins the graph with an old profile
@@ -36,6 +37,7 @@ class ResolverJob(
     suspend fun run(startedAt: Long) {
         val day = startedAt / 86_400
         openSlicePasses(day)
+        slicePasses(day)
         val cursor = store.cursor()
         val unfinished = store.fullPass()
         val lastFull = store.lastFullPassAt()
@@ -56,7 +58,6 @@ class ResolverJob(
             if (changed.complete) store.putCursor(startedAt)
         }
         resolver.retryDue(batchSize)
-        slicePasses(day)
         resolver.finish()
         log.info("done: {}", resolver.tally)
     }

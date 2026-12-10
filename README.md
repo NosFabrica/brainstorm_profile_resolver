@@ -51,14 +51,19 @@ The table is the contract; brainstorm_server owns its schema.
 
 ## How a run goes
 
-1. **Profiles.** A full pass reads every graph user's profile by author, 500 per request: on the
+1. **Slice passes.** As it starts, a run opens every slice whose night has come since its last
+   pass: tonight's, and any whose night was missed or whose run died. It does tonight's slice
+   and up to two of the others, oldest first, each resuming after the last page it finished,
+   before anything else, so a long full pass can't hold them up. A finished slice is dropped
+   from `slice_pass` and its day written to `last_slice_pass`.
+2. **Profiles.** A full pass reads every graph user's profile by author, 500 per request: on the
    first run, with `RESOLVER_MODE=FULL`, and weekly (`FULL_PASS_EVERY_DAYS`), since a user who
    joins the graph with an old profile shows up in no incremental walk. A full pass that outlives
    its run resumes where it stopped. Other runs read only profiles changed since the cursor (minus
    an hour of overlap), paged newest-first with Quartz's `fetchAllPagesResuming`, which carries on from where it got to when the connection drops, newest per author kept. Reads are unranked
    (`include:spam`) — lookups, not searches. No signature checks: we run the relay and it verifies
    what it stores. The cursor advances only when the relay drained the window.
-2. **Lookups.** For each graph user whose address or NIP-05 changed:
+3. **Lookups.** For each graph user whose address or NIP-05 changed:
    - **Each lightning address is fetched once.** Users sharing an address share one request and
      one cached answer; an address is fetched again only when a user's address changes.
    - **A domain that is down is left alone.** A connection failure, timeout, TLS error, 429 or 408
@@ -81,13 +86,8 @@ The table is the contract; brainstorm_server owns its schema.
      the biggest (primal.net, fountain.fm) return an empty list, some refuse it, coinos.io's is
      partial, and the mostr bridges' run to megabytes — so a name missing from a list is always
      asked for itself, and an empty, refused or oversized list costs one request and changes nothing.
-3. **Retries.** `PENDING` addresses and NIP-05s, and suspicions past the 12-hour gap, are looked
+4. **Retries.** `PENDING` addresses and NIP-05s, and suspicions past the 12-hour gap, are looked
    up again.
-4. **Slice passes.** As it starts, a run opens every slice whose night has come since its last
-   pass: tonight's, and any whose night was missed or whose run died. It then does tonight's
-   slice and up to two of the others, oldest first, each resuming after the last page it
-   finished. A finished slice is dropped from `slice_pass` and its day written to
-   `last_slice_pass`.
 
 ## The outbound fetch
 
