@@ -9,6 +9,7 @@ import com.nosfabrica.profileresolver.profiles.ProfileSource
 import com.nosfabrica.profileresolver.store.LnStatus
 import com.nosfabrica.profileresolver.store.FullPass
 import com.nosfabrica.profileresolver.store.Nip05Status
+import com.nosfabrica.profileresolver.store.SlicePass
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -182,7 +183,7 @@ class ProfileResolverTest {
         runTest {
             val night = bobsNight()
             val s = settledBob(night + 1, checkedDaysAgo = 8)
-            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = ""
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night, "")
             s.night(night + 1)
             assertEquals(listOf(bobUrl), s.scripted.asked)
             assertEquals(emptyMap(), s.store.slicePassesValue)
@@ -193,9 +194,33 @@ class ProfileResolverTest {
         runTest {
             val night = bobsNight()
             val s = settledBob(night + 1, checkedDaysAgo = 8)
-            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = bob
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night, bob)
             s.night(night + 1)
             assertEquals(emptyList(), s.scripted.asked)
+        }
+
+    @Test
+    fun aRerunOnTheSameNightResumesTonightsSlice() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night, checkedDaysAgo = 8)
+            (0 until RecheckSlice.DAYS).forEach { s.store.lastSlicePassesValue[it] = RecheckSlice.lastNight(it, night - 1) }
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night, bob)
+            s.night(night)
+            assertEquals(emptyList(), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
+        }
+
+    @Test
+    fun aSliceLeftOpenACycleAgoStartsAgain() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 1, checkedDaysAgo = 8)
+            (0 until RecheckSlice.DAYS).forEach { s.store.lastSlicePassesValue[it] = RecheckSlice.lastNight(it, night + 1) }
+            s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)] = night - 2 * RecheckSlice.DAYS
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night - RecheckSlice.DAYS, bob)
+            s.night(night + 1)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
         }
 
     @Test
@@ -255,7 +280,7 @@ class ProfileResolverTest {
         runTest {
             val night = bobsNight()
             val s = settledBob(night + 10, checkedDaysAgo = 8)
-            (0L..8L).forEach { s.store.slicePassesValue[RecheckSlice.slotOf(night + it)] = "" }
+            (0L..8L).forEach { s.store.slicePassesValue[RecheckSlice.slotOf(night + it)] = SlicePass(night + it, "") }
             s.night(night + 10)
             assertEquals(7, s.store.slicePassesValue.size, "tonight's and the two oldest are done")
             assertEquals(listOf(bobUrl), s.scripted.asked, "bob's slice is the oldest open one")

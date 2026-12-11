@@ -4,6 +4,7 @@ import com.nosfabrica.profileresolver.profiles.ProfileSource
 import com.nosfabrica.profileresolver.store.FullPass
 import com.nosfabrica.profileresolver.store.GraphStore
 import com.nosfabrica.profileresolver.store.KeyValueStore
+import com.nosfabrica.profileresolver.store.SlicePass
 import org.slf4j.LoggerFactory
 
 /**
@@ -76,8 +77,10 @@ class ResolverJob(
         val open = store.slicePasses()
         for (slot in 0 until RecheckSlice.DAYS) {
             val night = RecheckSlice.lastNight(slot, day)
-            // A slot still open from 30 days ago is due in full again.
-            if ((last[slot] ?: Long.MIN_VALUE) < night && (slot !in open || night == day)) store.putSlicePass(slot, "")
+            // A pass opened before this night is a cycle old: start it again from the top.
+            if ((last[slot] ?: Long.MIN_VALUE) < night && (open[slot]?.openedOn ?: Long.MIN_VALUE) < night) {
+                store.putSlicePass(slot, SlicePass(day, ""))
+            }
         }
     }
 
@@ -86,11 +89,11 @@ class ResolverJob(
         val today = RecheckSlice.slotOf(day)
         val behind = (open.keys - today).sortedByDescending { day - RecheckSlice.lastNight(it, day) }
         for (slot in (listOfNotNull(today.takeIf { it in open }) + behind).take(maxSlicePasses)) {
-            val after = open.getValue(slot)
-            log.info("slice pass {} from '{}'", slot, after)
-            resolver.recheck(RecheckSlice.rangeOf(slot), after, batchSize) { store.putSlicePass(slot, it) }
-            store.putSlicePass(slot, null)
+            val pass = open.getValue(slot)
+            log.info("slice pass {} from '{}'", slot, pass.after)
+            resolver.recheck(RecheckSlice.rangeOf(slot), pass.after, batchSize) { store.putSlicePass(slot, pass.copy(after = it)) }
             store.putLastSlicePass(slot, day)
+            store.putSlicePass(slot, null)
         }
     }
 

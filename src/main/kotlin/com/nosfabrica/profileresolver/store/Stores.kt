@@ -102,13 +102,13 @@ interface KeyValueStore {
 
     fun putLastFullPassAt(epochSeconds: Long)
 
-    /** Slice passes begun and not finished: slot to the last pubkey done. */
-    fun slicePasses(): Map<Int, String>
+    /** Slice passes begun and not finished, by slot. */
+    fun slicePasses(): Map<Int, SlicePass>
 
     /** Saves a slice pass's progress; null when it is done. */
     fun putSlicePass(
         slot: Int,
-        after: String?,
+        pass: SlicePass?,
     )
 
     /** Slot to the epoch day its last slice pass finished. */
@@ -123,6 +123,12 @@ interface KeyValueStore {
 /** A full pass in progress: it resumes after [after], the last pubkey it finished. */
 data class FullPass(
     val startedAt: Long,
+    val after: String,
+)
+
+/** A slice pass opened on epoch day [openedOn]: it resumes after [after], the last pubkey it finished. */
+data class SlicePass(
+    val openedOn: Long,
     val after: String,
 )
 

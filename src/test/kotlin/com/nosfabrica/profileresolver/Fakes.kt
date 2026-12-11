@@ -20,7 +20,7 @@ class FakeStore : KeyValueStore {
     var cursorValue: Long? = null
     var fullPassValue: com.nosfabrica.profileresolver.store.FullPass? = null
     var lastFullPassValue: Long? = null
-    val slicePassesValue = mutableMapOf<Int, String>()
+    val slicePassesValue = mutableMapOf<Int, com.nosfabrica.profileresolver.store.SlicePass>()
     val lastSlicePassesValue = mutableMapOf<Int, Long>()
 
     override fun addressAnswer(url: String) = answers[url]
@@ -63,9 +63,9 @@ class FakeStore : KeyValueStore {
 
     override fun putSlicePass(
         slot: Int,
-        after: String?,
+        pass: com.nosfabrica.profileresolver.store.SlicePass?,
     ) {
-        if (after == null) slicePassesValue.remove(slot) else slicePassesValue[slot] = after
+        if (pass == null) slicePassesValue.remove(slot) else slicePassesValue[slot] = pass
     }
 
     override fun lastSlicePasses() = lastSlicePassesValue.toMap()
