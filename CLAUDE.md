@@ -9,7 +9,8 @@ tables are a contract with `brainstorm_server` and `brainstorm_graperank_algorit
 | Path | What |
 |---|---|
 | `Main.kt` | Wires the stores, the relay client and the resolvers; one run, then exit. |
-| `ResolverJob.kt` | One run: full or incremental profile pass, then retries. Owns the cursor. |
+| `ResolverJob.kt` | One run: slice passes, then a full or incremental profile pass, then retries. Owns the cursor and slice progress. |
+| `RecheckSlice.kt` | Which pubkey slice a night re-checks. |
 | `ProfileResolver.kt` | Per batch: skip the unchanged, resolve the rest, write. |
 | `profiles/` | `ProfileFields` (lud16/lud06/nip05 from a kind-0) and `SearchRelayProfiles` (Quartz `fetchAllPagesResuming`). |
 | `http/FencedHttp.kt` | The only outbound GET to user-supplied hosts. Classifies every outcome. |

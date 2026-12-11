@@ -46,15 +46,16 @@ The table is the contract; brainstorm_server owns its schema.
 | `profile_resolver:cursor` | Epoch seconds the last complete pass started. |
 | `profile_resolver:full_pass` | HASH of an unfinished full pass (`started_at`, `after`): the next run resumes it. |
 | `profile_resolver:last_full_pass` | Epoch seconds the last finished full pass started. |
-| `profile_resolver:slice_pass` | HASH of unfinished slice passes: slot to the last pubkey done (`""` = not started). |
+| `profile_resolver:slice_pass` | HASH of unfinished slice passes: slot to `<day opened>:<last pubkey done>`. |
 | `profile_resolver:last_slice_pass` | HASH of slot to the epoch day its last slice pass finished. |
 
 ## How a run goes
 
 1. **Slice passes.** As it starts, a run opens every slice whose night has come since its last
    pass: tonight's, and any whose night was missed or whose run died. It does tonight's slice
-   and up to two of the others, oldest first, each resuming after the last page it finished,
-   before anything else, so a long full pass can't hold them up. A finished slice is dropped
+   and up to two of the others, oldest first, each resuming after the last page it finished
+   (one opened before its current night starts again from the top), before anything else, so a
+   long full pass can't hold them up. A finished slice is dropped
    from `slice_pass` and its day written to `last_slice_pass`.
 2. **Profiles.** A full pass reads every graph user's profile by author, 500 per request: on the
    first run, with `RESOLVER_MODE=FULL`, and weekly (`FULL_PASS_EVERY_DAYS`), since a user who
@@ -77,9 +78,10 @@ The table is the contract; brainstorm_server owns its schema.
      checks, and at least half of them, is doubted instead (`UNKNOWN`, including suspicions written earlier
      in the run): that is a broken domain, not a crowd of impersonators.
    - **A settled NIP-05 is re-checked every 30 days, by pubkey slice**: domains add and drop
-     names. Each night re-checks one slice, the first four hex digits of the pubkey in range
-     `epochDay mod 30`, so the re-checks never bunch up on one night. A name checked in the last
-     7 days is skipped until its slice comes round again. The profile pass checks only new, changed and unsettled names. Each name is checked with
+     names. The pubkey space is cut into 30 equal ranges by its first four hex digits, and each
+     night re-checks range `epochDay mod 30`, so the re-checks never bunch up on one night. A name
+     checked in the last 7 days is skipped until its slice comes round again. The profile pass
+     checks only new, changed and unsettled names. Each name is checked with
      `?name=`, the form every domain we surveyed answers. A domain with 20 or more names due in a
      batch is first asked once per run for its whole list (the bare `nostr.json`, up to 2 MB), which
      then answers the names it holds. Few domains serve a usable one — of 40 surveyed (2026-10-27),
