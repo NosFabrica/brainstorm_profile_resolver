@@ -10,6 +10,8 @@ import java.security.MessageDigest
  * - `profile_resolver:cursor` — when the last complete pass started.
  * - `profile_resolver:full_pass` — HASH of an unfinished full pass (`started_at`, `after`).
  * - `profile_resolver:last_full_pass` — when the last finished full pass started.
+ * - `profile_resolver:slice_pass` — HASH of unfinished slice passes, slot to `<day opened>:<last pubkey done>`.
+ * - `profile_resolver:last_slice_pass` — HASH of slot to the epoch day its last slice pass finished.
  */
 class RedisKeyValueStore(
     private val pool: JedisPool,
@@ -91,11 +93,47 @@ class RedisKeyValueStore(
         pool.resource.use { it.set(LAST_FULL_PASS_KEY, epochSeconds.toString()) }
     }
 
+    override fun slicePasses(): Map<Int, SlicePass> =
+        pool.resource.use { redis ->
+            redis.hgetAll(SLICE_PASS_KEY).mapNotNull { (k, v) -> k.toIntOrNull()?.let { it to slicePass(v) } }.toMap()
+        }
+
+    override fun putSlicePass(
+        slot: Int,
+        pass: SlicePass?,
+    ) {
+        pool.resource.use { redis ->
+            if (pass == null) {
+                redis.hdel(SLICE_PASS_KEY, slot.toString())
+            } else {
+                redis.hset(SLICE_PASS_KEY, slot.toString(), "${pass.openedOn}:${pass.after}")
+            }
+        }
+    }
+
+    override fun lastSlicePasses(): Map<Int, Long> =
+        pool.resource.use { redis ->
+            redis.hgetAll(LAST_SLICE_PASS_KEY).mapNotNull { (k, v) -> k.toIntOrNull()?.let { s -> v.toLongOrNull()?.let { s to it } } }.toMap()
+        }
+
+    override fun putLastSlicePass(
+        slot: Int,
+        epochDay: Long,
+    ) {
+        pool.resource.use { it.hset(LAST_SLICE_PASS_KEY, slot.toString(), epochDay.toString()) }
+    }
+
     companion object {
         const val DOMAIN_PREFIX = "resolver_domain:"
         const val CURSOR_KEY = "profile_resolver:cursor"
         const val FULL_PASS_KEY = "profile_resolver:full_pass"
         const val LAST_FULL_PASS_KEY = "profile_resolver:last_full_pass"
+        const val SLICE_PASS_KEY = "profile_resolver:slice_pass"
+        const val LAST_SLICE_PASS_KEY = "profile_resolver:last_slice_pass"
+
+        /** A value without a day predates it: treated as opened long ago, so it restarts. */
+        fun slicePass(value: String) =
+            if (':' in value) SlicePass(value.substringBefore(':').toLong(), value.substringAfter(':')) else SlicePass(Long.MIN_VALUE, value)
 
         /** A `lud06` URL can be long; its hash keeps the key small. */
         fun addressKey(url: String): String {

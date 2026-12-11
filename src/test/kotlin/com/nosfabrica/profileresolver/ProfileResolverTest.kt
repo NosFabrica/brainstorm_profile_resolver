@@ -9,6 +9,7 @@ import com.nosfabrica.profileresolver.profiles.ProfileSource
 import com.nosfabrica.profileresolver.store.LnStatus
 import com.nosfabrica.profileresolver.store.FullPass
 import com.nosfabrica.profileresolver.store.Nip05Status
+import com.nosfabrica.profileresolver.store.SlicePass
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +38,6 @@ class ProfileResolverTest {
                 graph = graph,
                 lightning = LightningResolver(scripted.http, DomainGate(store, 0, 8, { now }), store, { now }),
                 nip05 = Nip05Verifier(scripted.http, DomainGate(store, 0, 8, { now })),
-                nip05RecheckSeconds = 30 * 86_400,
                 nowSeconds = { now },
             )
     }
@@ -139,6 +139,161 @@ class ProfileResolverTest {
             s.resolver.process(listOf(p))
             s.resolver.retryDue()
             assertEquals(1, s.scripted.asked.size, "fresh: not asked again")
+        }
+
+    private val bobUrl = "https://example.com/.well-known/nostr.json?name=bob"
+
+    private fun bobsNight() = (0L until RecheckSlice.DAYS).first { bob in RecheckSlice.of(it) }
+
+    private fun settledBob(
+        day: Long,
+        checkedDaysAgo: Long,
+    ) = Setup(mapOf(bobUrl to names("bob" to bob)), listOf(bob), day * 86_400).also { s ->
+        s.graph.users[bob] =
+            s.graph.users[bob]!!.copy(nip05 = "bob@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = (day - checkedDaysAgo) * 86_400)
+        s.store.cursorValue = day * 86_400 - 86_400
+        s.store.lastFullPassValue = day * 86_400 - 86_400
+    }
+
+    private suspend fun Setup.night(day: Long) = ResolverJob(Config.Mode.INCREMENTAL, graph, store, source(), resolver).run(startedAt = day * 86_400)
+
+    @Test
+    fun aSettledNip05IsRecheckedOnlyOnItsNight() =
+        runTest {
+            val night = bobsNight()
+            for ((day, asked) in listOf(night + 1 to 0, night to 1, night + RecheckSlice.DAYS to 1)) {
+                val s = settledBob(day, checkedDaysAgo = 8)
+                s.night(day)
+                assertEquals(asked, s.scripted.asked.size, "day $day")
+                assertEquals(emptyMap(), s.store.slicePassesValue)
+            }
+        }
+
+    @Test
+    fun aNip05CheckedWithinAWeekWaitsForItsNextNight() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night, checkedDaysAgo = 6)
+            s.night(night)
+            assertEquals(emptyList(), s.scripted.asked)
+        }
+
+    @Test
+    fun anUnfinishedSliceResumesTheNextNight() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 1, checkedDaysAgo = 8)
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night, "")
+            s.night(night + 1)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
+        }
+
+    @Test
+    fun aResumedSliceSkipsWhatItFinished() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 1, checkedDaysAgo = 8)
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night, bob)
+            s.night(night + 1)
+            assertEquals(emptyList(), s.scripted.asked)
+        }
+
+    @Test
+    fun aRerunOnTheSameNightResumesTonightsSlice() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night, checkedDaysAgo = 8)
+            (0 until RecheckSlice.DAYS).forEach { s.store.lastSlicePassesValue[it] = RecheckSlice.lastNight(it, night - 1) }
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night, bob)
+            s.night(night)
+            assertEquals(emptyList(), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
+        }
+
+    @Test
+    fun aSliceLeftOpenACycleAgoStartsAgain() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 1, checkedDaysAgo = 8)
+            (0 until RecheckSlice.DAYS).forEach { s.store.lastSlicePassesValue[it] = RecheckSlice.lastNight(it, night + 1) }
+            s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)] = night - 2 * RecheckSlice.DAYS
+            s.store.slicePassesValue[RecheckSlice.slotOf(night)] = SlicePass(night - RecheckSlice.DAYS, bob)
+            s.night(night + 1)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+        }
+
+    @Test
+    fun aProfilePassThatDiesCannotHoldUpTonightsSlice() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night, checkedDaysAgo = 8)
+            s.store.lastFullPassValue = null
+            val src =
+                object : ProfileSource {
+                    override suspend fun changedSince(since: Long) = error("killed")
+
+                    override suspend fun byAuthors(pubkeys: List<String>) = error("killed")
+                }
+            runCatching { ResolverJob(Config.Mode.INCREMENTAL, s.graph, s.store, src, s.resolver).run(startedAt = night * 86_400) }
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
+        }
+
+    @Test
+    fun theFirstRunOpensOnlyTonightsSliceAndRecordsItsPass() =
+        runTest {
+            val night = bobsNight() + 300
+            val s = settledBob(night, checkedDaysAgo = 8)
+            s.night(night)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(emptyMap(), s.store.slicePassesValue)
+            assertEquals(night, s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)])
+            assertEquals(RecheckSlice.DAYS, s.store.lastSlicePassesValue.size)
+        }
+
+    @Test
+    fun aSliceWhoseNightWasMissedIsCaughtUp() =
+        runTest {
+            val night = bobsNight() + 300
+            val s = settledBob(night + 2, checkedDaysAgo = 8)
+            (0 until RecheckSlice.DAYS).forEach { s.store.lastSlicePassesValue[it] = RecheckSlice.lastNight(it, night + 2) }
+            s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)] = night - RecheckSlice.DAYS
+            s.night(night + 2)
+            assertEquals(listOf(bobUrl), s.scripted.asked)
+            assertEquals(night + 2, s.store.lastSlicePassesValue[RecheckSlice.slotOf(night)])
+        }
+
+    @Test
+    fun aSliceSavesItsProgress() =
+        runTest {
+            val pubkeys = listOf("1", "2").map { it.padStart(64, '0') }
+            val s = Setup(mapOf("https://example.com/.well-known/nostr.json?name=x" to names("x" to pubkeys[0])), pubkeys, 0)
+            pubkeys.forEach { s.graph.users[it] = s.graph.users[it]!!.copy(nip05 = "x@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = -8 * 86_400) }
+            val saved = mutableListOf<String>()
+            s.resolver.recheck(RecheckSlice.rangeOf(0), "", pageSize = 1) { saved += it }
+            assertEquals(pubkeys, saved)
+        }
+
+    @Test
+    fun atMostThreeSlicesRunInANight() =
+        runTest {
+            val night = bobsNight()
+            val s = settledBob(night + 10, checkedDaysAgo = 8)
+            (0L..8L).forEach { s.store.slicePassesValue[RecheckSlice.slotOf(night + it)] = SlicePass(night + it, "") }
+            s.night(night + 10)
+            assertEquals(7, s.store.slicePassesValue.size, "tonight's and the two oldest are done")
+            assertEquals(listOf(bobUrl), s.scripted.asked, "bob's slice is the oldest open one")
+        }
+
+    @Test
+    fun aFullPassLeavesAnOldSettledNip05ToItsSlice() =
+        runTest {
+            val url = "https://example.com/.well-known/nostr.json?name=bob"
+            val s = Setup(mapOf(url to names("bob" to bob)), listOf(bob), now)
+            s.graph.users[bob] = s.graph.users[bob]!!.copy(nip05 = "bob@example.com", nip05Status = Nip05Status.VERIFIED, nip05CheckedAt = 0)
+            s.resolver.process(listOf(profile(bob, """{"nip05":"bob@example.com"}""")))
+            assertEquals(emptyList(), s.scripted.asked)
         }
 
     @Test

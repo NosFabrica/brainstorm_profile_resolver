@@ -45,7 +45,6 @@ class ProfileResolver(
     private val graph: GraphStore,
     private val lightning: LightningResolver,
     private val nip05: Nip05Verifier,
-    private val nip05RecheckSeconds: Long,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     /** A domain with at least this many "listed to another key" answers in a run... */
     private val doubtMinimum: Int = 10,
@@ -56,6 +55,8 @@ class ProfileResolver(
      * not due again sooner, so the retry pass can't confirm what the profile pass just found.
      */
     private val confirmGapSeconds: Long = 12 * 3600,
+    /** A settled name checked more recently than this is skipped by its slice. */
+    private val recheckMinAgeSeconds: Long = 7 * 86_400,
 ) {
     private val log = LoggerFactory.getLogger(ProfileResolver::class.java)
 
@@ -105,7 +106,7 @@ class ProfileResolver(
         }
     }
 
-    /** Lightning lookups a down domain left pending, and NIP-05s due a re-check. */
+    /** Lightning lookups a down domain left pending, and pending and suspected NIP-05s. */
     suspend fun retryDue(pageSize: Int = 500) {
         var after = ""
         while (true) {
@@ -117,19 +118,38 @@ class ProfileResolver(
             after = page.last().pubkey
         }
         after = ""
-        val checkedBefore = nowSeconds() - nip05RecheckSeconds
         while (true) {
-            val page = graph.nip05Due(checkedBefore, nowSeconds() - confirmGapSeconds, after, pageSize)
+            val page = graph.nip05Unsettled(nowSeconds() - confirmGapSeconds, after, pageSize)
             if (page.isEmpty()) break
-            coroutineScope {
-                val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
-                nip05.prefetch(due.map { it.second })
-                val checks = due.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }.awaitAll()
-                writeNip05(settle(due.map { it.first }.zip(checks)))
-            }
+            verifyNip05(page)
             after = page.last().pubkey
         }
     }
+
+    /** Re-checks the settled names in [range] after [after], reporting each finished page's last pubkey. */
+    suspend fun recheck(
+        range: PubkeyRange,
+        after: String,
+        pageSize: Int = 500,
+        finished: (String) -> Unit = {},
+    ) {
+        var from = after
+        while (true) {
+            val page = graph.nip05Settled(range, nowSeconds() - recheckMinAgeSeconds, from, pageSize)
+            if (page.isEmpty()) break
+            verifyNip05(page)
+            from = page.last().pubkey
+            finished(from)
+        }
+    }
+
+    private suspend fun verifyNip05(page: List<UserState>) =
+        coroutineScope {
+            val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
+            nip05.prefetch(due.map { it.second })
+            val checks = due.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }.awaitAll()
+            writeNip05(settle(due.map { it.first }.zip(checks)))
+        }
 
     /**
      * Ends the run: a domain doubted only once its names had come in across many batches
@@ -206,15 +226,13 @@ class ProfileResolver(
         }
     }
 
-    /** Pending, a suspicion old enough to confirm, or settled longer ago than the re-check window. */
-    private fun nip05Due(user: UserState): Boolean {
-        val checkedAt = user.nip05CheckedAt ?: 0
-        return when (user.nip05Status) {
+    /** Unsettled: a settled name waits for its re-check slice, even when a full pass walks past it. */
+    private fun nip05Due(user: UserState): Boolean =
+        when (user.nip05Status) {
             null, Nip05Status.PENDING -> true
-            Nip05Status.SUSPECTED -> checkedAt <= nowSeconds() - confirmGapSeconds
-            else -> checkedAt < nowSeconds() - nip05RecheckSeconds
+            Nip05Status.SUSPECTED -> (user.nip05CheckedAt ?: 0) <= nowSeconds() - confirmGapSeconds
+            else -> false
         }
-    }
 
     private fun writeLightning(rows: List<LightningWrite>) {
         if (rows.isEmpty()) return

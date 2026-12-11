@@ -4,13 +4,17 @@ import com.nosfabrica.profileresolver.profiles.ProfileSource
 import com.nosfabrica.profileresolver.store.FullPass
 import com.nosfabrica.profileresolver.store.GraphStore
 import com.nosfabrica.profileresolver.store.KeyValueStore
+import com.nosfabrica.profileresolver.store.SlicePass
 import org.slf4j.LoggerFactory
 
 /**
  * One nightly run:
- * 1. profiles — a full pass over every graph user's profile, or only those changed since the
+ * 1. slice passes — tonight's slice of settled NIP-05s, then up to [maxSlicePasses] - 1 slices
+ *    left unfinished or missed, oldest first, each resuming where it stopped; first, so a long
+ *    full pass can't hold them up;
+ * 2. profiles — a full pass over every graph user's profile, or only those changed since the
  *    last complete pass;
- * 2. retries — lightning lookups a down domain left pending, and NIP-05s due a re-check.
+ * 3. retries — lightning lookups a down domain left pending, and pending or suspected NIP-05s.
  *
  * A full pass runs on the first run, in FULL mode, and every [fullPassEverySeconds]: the
  * incremental walk sees only changed profiles, so a user who joins the graph with an old profile
@@ -27,10 +31,14 @@ class ResolverJob(
     private val overlapSeconds: Long = 3600,
     /** Null: only the first run and FULL mode do a full pass. */
     private val fullPassEverySeconds: Long? = 7 * 86_400,
+    private val maxSlicePasses: Int = 3,
 ) {
     private val log = LoggerFactory.getLogger(ResolverJob::class.java)
 
     suspend fun run(startedAt: Long) {
+        val day = startedAt / 86_400
+        openSlicePasses(day)
+        slicePasses(day)
         val cursor = store.cursor()
         val unfinished = store.fullPass()
         val lastFull = store.lastFullPassAt()
@@ -53,6 +61,40 @@ class ResolverJob(
         resolver.retryDue(batchSize)
         resolver.finish()
         log.info("done: {}", resolver.tally)
+    }
+
+    /**
+     * Opens every slice whose night has come since its last pass: tonight's, and any a missed
+     * night skipped. Done first, so a run that dies at any step leaves them to the next.
+     */
+    private fun openSlicePasses(day: Long) {
+        var last = store.lastSlicePasses()
+        if (last.isEmpty()) {
+            // First run: only tonight's slice is due.
+            (0 until RecheckSlice.DAYS).forEach { store.putLastSlicePass(it, RecheckSlice.lastNight(it, day - 1)) }
+            last = store.lastSlicePasses()
+        }
+        val open = store.slicePasses()
+        for (slot in 0 until RecheckSlice.DAYS) {
+            val night = RecheckSlice.lastNight(slot, day)
+            // A pass opened before this night is a cycle old: start it again from the top.
+            if ((last[slot] ?: Long.MIN_VALUE) < night && (open[slot]?.openedOn ?: Long.MIN_VALUE) < night) {
+                store.putSlicePass(slot, SlicePass(day, ""))
+            }
+        }
+    }
+
+    private suspend fun slicePasses(day: Long) {
+        val open = store.slicePasses()
+        val today = RecheckSlice.slotOf(day)
+        val behind = (open.keys - today).sortedByDescending { day - RecheckSlice.lastNight(it, day) }
+        for (slot in (listOfNotNull(today.takeIf { it in open }) + behind).take(maxSlicePasses)) {
+            val pass = open.getValue(slot)
+            log.info("slice pass {} from '{}'", slot, pass.after)
+            resolver.recheck(RecheckSlice.rangeOf(slot), pass.after, batchSize) { store.putSlicePass(slot, pass.copy(after = it)) }
+            store.putLastSlicePass(slot, day)
+            store.putSlicePass(slot, null)
+        }
     }
 
     private suspend fun fullPass(pass: FullPass) {

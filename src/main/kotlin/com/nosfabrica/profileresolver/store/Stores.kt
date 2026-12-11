@@ -1,5 +1,7 @@
 package com.nosfabrica.profileresolver.store
 
+import com.nosfabrica.profileresolver.PubkeyRange
+
 /** How a domain has been answering. Shared by the lightning and NIP-05 lookups. */
 data class DomainHealth(
     val failures: Int,
@@ -64,7 +66,7 @@ enum class Nip05Status {
     PENDING,
     ;
 
-    /** Settled until the monthly re-check. `SUSPECTED` is not: it is confirmed or cleared next run. */
+    /** Settled until its re-check slice comes round. `SUSPECTED` is not: it is confirmed or cleared next run. */
     val isFinal get() = this != PENDING && this != SUSPECTED
 }
 
@@ -99,11 +101,34 @@ interface KeyValueStore {
     fun lastFullPassAt(): Long?
 
     fun putLastFullPassAt(epochSeconds: Long)
+
+    /** Slice passes begun and not finished, by slot. */
+    fun slicePasses(): Map<Int, SlicePass>
+
+    /** Saves a slice pass's progress; null when it is done. */
+    fun putSlicePass(
+        slot: Int,
+        pass: SlicePass?,
+    )
+
+    /** Slot to the epoch day its last slice pass finished. */
+    fun lastSlicePasses(): Map<Int, Long>
+
+    fun putLastSlicePass(
+        slot: Int,
+        epochDay: Long,
+    )
 }
 
 /** A full pass in progress: it resumes after [after], the last pubkey it finished. */
 data class FullPass(
     val startedAt: Long,
+    val after: String,
+)
+
+/** A slice pass opened on epoch day [openedOn]: it resumes after [after], the last pubkey it finished. */
+data class SlicePass(
+    val openedOn: Long,
     val after: String,
 )
 
@@ -151,13 +176,17 @@ interface GraphStore {
         limit: Int,
     ): List<UserState>
 
-    /**
-     * Users whose NIP-05 is pending, suspected and last checked before [suspectedBefore], or last
-     * checked before [checkedBefore]; after [after].
-     */
-    fun nip05Due(
-        checkedBefore: Long,
+    /** Users whose NIP-05 is pending, or suspected and last checked at or before [suspectedBefore]; after [after]. */
+    fun nip05Unsettled(
         suspectedBefore: Long,
+        after: String,
+        limit: Int,
+    ): List<UserState>
+
+    /** Users with a settled NIP-05 and a pubkey in [range], last checked at or before [checkedBefore]; after [after]. */
+    fun nip05Settled(
+        range: PubkeyRange,
+        checkedBefore: Long,
         after: String,
         limit: Int,
     ): List<UserState>
