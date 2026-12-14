@@ -46,17 +46,25 @@ The table is the contract; brainstorm_server owns its schema.
 | `profile_resolver:cursor` | Epoch seconds the last complete pass started. |
 | `profile_resolver:full_pass` | HASH of an unfinished full pass (`started_at`, `after`): the next run resumes it. |
 | `profile_resolver:last_full_pass` | Epoch seconds the last finished full pass started. |
+| `profile_resolver:slice_pass` | HASH of unfinished slice passes: slot to `<day opened>:<last pubkey done>`. |
+| `profile_resolver:last_slice_pass` | HASH of slot to the epoch day its last slice pass finished. |
 
 ## How a run goes
 
-1. **Profiles.** A full pass reads every graph user's profile by author, 500 per request: on the
+1. **Slice passes.** As it starts, a run opens every slice whose night has come since its last
+   pass: tonight's, and any whose night was missed or whose run died. It does tonight's slice
+   and up to two of the others, oldest first, each resuming after the last page it finished
+   (one opened before its current night starts again from the top), before anything else, so a
+   long full pass can't hold them up. A finished slice is dropped
+   from `slice_pass` and its day written to `last_slice_pass`.
+2. **Profiles.** A full pass reads every graph user's profile by author, 500 per request: on the
    first run, with `RESOLVER_MODE=FULL`, and weekly (`FULL_PASS_EVERY_DAYS`), since a user who
    joins the graph with an old profile shows up in no incremental walk. A full pass that outlives
    its run resumes where it stopped. Other runs read only profiles changed since the cursor (minus
    an hour of overlap), paged newest-first with Quartz's `fetchAllPagesResuming`, which carries on from where it got to when the connection drops, newest per author kept. Reads are unranked
    (`include:spam`) — lookups, not searches. No signature checks: we run the relay and it verifies
    what it stores. The cursor advances only when the relay drained the window.
-2. **Lookups.** For each graph user whose address or NIP-05 changed:
+3. **Lookups.** For each graph user whose address or NIP-05 changed:
    - **Each lightning address is fetched once.** Users sharing an address share one request and
      one cached answer; an address is fetched again only when a user's address changes.
    - **A domain that is down is left alone.** A connection failure, timeout, TLS error, 429 or 408
@@ -69,14 +77,19 @@ The table is the contract; brainstorm_server owns its schema.
      check at least 12 hours later agrees. A domain that names someone else for at least 10 of a run's
      checks, and at least half of them, is doubted instead (`UNKNOWN`, including suspicions written earlier
      in the run): that is a broken domain, not a crowd of impersonators.
-   - **NIP-05s are re-checked monthly**: domains add and drop names. Each name is checked with
+   - **A settled NIP-05 is re-checked every 30 days, by pubkey slice**: domains add and drop
+     names. The pubkey space is cut into 30 equal ranges by its first four hex digits, and each
+     night re-checks range `epochDay mod 30`, so the re-checks never bunch up on one night. A name
+     checked in the last 7 days is skipped until its slice comes round again. The profile pass
+     checks only new, changed and unsettled names. Each name is checked with
      `?name=`, the form every domain we surveyed answers. A domain with 20 or more names due in a
      batch is first asked once per run for its whole list (the bare `nostr.json`, up to 2 MB), which
      then answers the names it holds. Few domains serve a usable one — of 40 surveyed (2026-10-27),
      the biggest (primal.net, fountain.fm) return an empty list, some refuse it, coinos.io's is
      partial, and the mostr bridges' run to megabytes — so a name missing from a list is always
      asked for itself, and an empty, refused or oversized list costs one request and changes nothing.
-3. **Retries.** `PENDING` addresses and NIP-05s due a re-check are looked up again.
+4. **Retries.** `PENDING` addresses and NIP-05s, and suspicions past the 12-hour gap, are looked
+   up again.
 
 ## The outbound fetch
 
@@ -101,7 +114,6 @@ checked on their own; and the client never uses a proxy, which would bypass the 
 | `REDIS_HOST`, `REDIS_PORT` | — | |
 | `SEARCH_RELAY_URL` | `wss://search.brainstorm.world` | |
 | `RESOLVER_MODE` | `INCREMENTAL` | `FULL` re-reads every graph user's profile. |
-| `NIP05_RECHECK_DAYS` | `30` | |
 | `PER_DOMAIN_INTERVAL_MS` | `500` | |
 | `MAX_CONCURRENT_LOOKUPS` | `16` | |
 | `FULL_PASS_EVERY_DAYS` | `7` | `0` leaves full passes to the first run and `FULL` mode. |

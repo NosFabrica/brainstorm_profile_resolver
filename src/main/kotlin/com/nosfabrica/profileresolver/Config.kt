@@ -10,8 +10,6 @@ data class Config(
     /** Our search relay: it mirrors every kind-0 and verifies what it stores. */
     val searchRelayUrl: String = "wss://search.brainstorm.world",
     val mode: Mode = Mode.INCREMENTAL,
-    /** A verified NIP-05 is re-checked after this long: domains drop names. */
-    val nip05RecheckDays: Long = 30,
     /** At most one request per domain per this many milliseconds. */
     val perDomainIntervalMs: Long = 500,
     /** At most this many outbound lookups in flight across all domains. */
@@ -50,7 +48,6 @@ data class Config(
                 redisPort = required("REDIS_PORT").toInt(),
                 searchRelayUrl = env["SEARCH_RELAY_URL"]?.takeIf { it.isNotBlank() } ?: "wss://search.brainstorm.world",
                 mode = env["RESOLVER_MODE"]?.takeIf { it.isNotBlank() }?.let { Mode.valueOf(it.uppercase()) } ?: Mode.INCREMENTAL,
-                nip05RecheckDays = env["NIP05_RECHECK_DAYS"]?.toLong() ?: 30,
                 perDomainIntervalMs = env["PER_DOMAIN_INTERVAL_MS"]?.toLong() ?: 500,
                 maxConcurrentLookups = env["MAX_CONCURRENT_LOOKUPS"]?.toInt() ?: 16,
                 fullPassEveryDays = env["FULL_PASS_EVERY_DAYS"]?.toLong() ?: 7,

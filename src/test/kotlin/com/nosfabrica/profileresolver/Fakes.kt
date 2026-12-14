@@ -20,6 +20,8 @@ class FakeStore : KeyValueStore {
     var cursorValue: Long? = null
     var fullPassValue: com.nosfabrica.profileresolver.store.FullPass? = null
     var lastFullPassValue: Long? = null
+    val slicePassesValue = mutableMapOf<Int, com.nosfabrica.profileresolver.store.SlicePass>()
+    val lastSlicePassesValue = mutableMapOf<Int, Long>()
 
     override fun addressAnswer(url: String) = answers[url]
 
@@ -56,6 +58,24 @@ class FakeStore : KeyValueStore {
     override fun putLastFullPassAt(epochSeconds: Long) {
         lastFullPassValue = epochSeconds
     }
+
+    override fun slicePasses() = slicePassesValue.toMap()
+
+    override fun putSlicePass(
+        slot: Int,
+        pass: com.nosfabrica.profileresolver.store.SlicePass?,
+    ) {
+        if (pass == null) slicePassesValue.remove(slot) else slicePassesValue[slot] = pass
+    }
+
+    override fun lastSlicePasses() = lastSlicePassesValue.toMap()
+
+    override fun putLastSlicePass(
+        slot: Int,
+        epochDay: Long,
+    ) {
+        lastSlicePassesValue[slot] = epochDay
+    }
 }
 
 /** The graph as nodes with this job's fields and `ZAPS_VIA` targets. */
@@ -78,16 +98,27 @@ class FakeGraph(
         limit: Int,
     ) = users.values.filter { (it.lnurlStatus == LnStatus.PENDING || it.lnurlStatus == LnStatus.UNKNOWN) && it.pubkey > after }.sortedBy { it.pubkey }.take(limit)
 
-    override fun nip05Due(
-        checkedBefore: Long,
+    override fun nip05Unsettled(
         suspectedBefore: Long,
         after: String,
         limit: Int,
     ) = users.values
         .filter {
-            val at = it.nip05CheckedAt ?: 0
             it.nip05 != null && it.pubkey > after &&
-                (it.nip05Status == Nip05Status.PENDING || at < checkedBefore || (it.nip05Status == Nip05Status.SUSPECTED && at <= suspectedBefore))
+                (it.nip05Status == Nip05Status.PENDING || (it.nip05Status == Nip05Status.SUSPECTED && (it.nip05CheckedAt ?: 0) <= suspectedBefore))
+        }
+        .sortedBy { it.pubkey }
+        .take(limit)
+
+    override fun nip05Settled(
+        range: PubkeyRange,
+        checkedBefore: Long,
+        after: String,
+        limit: Int,
+    ) = users.values
+        .filter {
+            val settled = it.nip05Status != null && it.nip05Status != Nip05Status.PENDING && it.nip05Status != Nip05Status.SUSPECTED
+            it.nip05 != null && settled && it.pubkey > after && it.pubkey in range && (it.nip05CheckedAt ?: 0) <= checkedBefore
         }
         .sortedBy { it.pubkey }
         .take(limit)
