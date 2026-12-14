@@ -57,6 +57,7 @@ class ProfileResolver(
     private val confirmGapSeconds: Long = 12 * 3600,
     /** A settled name checked more recently than this is skipped by its slice. */
     private val recheckMinAgeSeconds: Long = 7 * 86_400,
+    private val timings: RunTimings = RunTimings(),
 ) {
     private val log = LoggerFactory.getLogger(ProfileResolver::class.java)
 
@@ -72,7 +73,8 @@ class ProfileResolver(
     /** One batch of profiles, newest per author kept. */
     suspend fun process(profiles: List<ProfileFields>) {
         val latest = profiles.groupBy { it.pubkey }.mapValues { (_, p) -> p.maxBy { it.createdAt } }
-        val users = graph.users(latest.keys.toList())
+        val users = timings.section("graphRead") { graph.users(latest.keys.toList()) }
+        timings.page(latest.size)
         tally.profiles += latest.size
         tally.notInGraph += latest.size - users.size
 
@@ -99,10 +101,14 @@ class ProfileResolver(
                 }
             }
             // A domain with many names in this batch may answer them all with one list.
-            nip05.prefetch(toVerify.map { it.second })
+            timings.section("prefetch") { nip05.prefetch(toVerify.map { it.second }) }
             val nip05Jobs = toVerify.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }
-            writeLightning(lightningJobs.awaitAll())
-            writeNip05(nip05Cleared + settle(toVerify.map { it.first }.zip(nip05Jobs.awaitAll())))
+            val lightningDone = timings.section("lookups") { lightningJobs.awaitAll() }
+            val nip05Done = timings.section("lookups") { nip05Jobs.awaitAll() }
+            timings.section("graphWrite") {
+                writeLightning(lightningDone)
+                writeNip05(nip05Cleared + settle(toVerify.map { it.first }.zip(nip05Done)))
+            }
         }
     }
 
@@ -110,16 +116,19 @@ class ProfileResolver(
     suspend fun retryDue(pageSize: Int = 500) {
         var after = ""
         while (true) {
-            val page = graph.pendingLightning(after, pageSize)
+            val page = timings.section("graphRead") { graph.pendingLightning(after, pageSize) }
             if (page.isEmpty()) break
-            coroutineScope {
-                writeLightning(page.map { user -> async { resolveLightning(user.pubkey, user.lnurl!!) } }.awaitAll())
-            }
+            timings.page(page.size)
+            val done =
+                timings.section("lookups") {
+                    coroutineScope { page.map { user -> async { resolveLightning(user.pubkey, user.lnurl!!) } }.awaitAll() }
+                }
+            timings.section("graphWrite") { writeLightning(done) }
             after = page.last().pubkey
         }
         after = ""
         while (true) {
-            val page = graph.nip05Unsettled(nowSeconds() - confirmGapSeconds, after, pageSize)
+            val page = timings.section("graphRead") { graph.nip05Unsettled(nowSeconds() - confirmGapSeconds, after, pageSize) }
             if (page.isEmpty()) break
             verifyNip05(page)
             after = page.last().pubkey
@@ -135,7 +144,7 @@ class ProfileResolver(
     ) {
         var from = after
         while (true) {
-            val page = graph.nip05Settled(range, nowSeconds() - recheckMinAgeSeconds, from, pageSize)
+            val page = timings.section("graphRead") { graph.nip05Settled(range, nowSeconds() - recheckMinAgeSeconds, from, pageSize) }
             if (page.isEmpty()) break
             verifyNip05(page)
             from = page.last().pubkey
@@ -143,13 +152,16 @@ class ProfileResolver(
         }
     }
 
-    private suspend fun verifyNip05(page: List<UserState>) =
-        coroutineScope {
-            val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
-            nip05.prefetch(due.map { it.second })
-            val checks = due.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }.awaitAll()
-            writeNip05(settle(due.map { it.first }.zip(checks)))
-        }
+    private suspend fun verifyNip05(page: List<UserState>) {
+        timings.page(page.size)
+        val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
+        timings.section("prefetch") { nip05.prefetch(due.map { it.second }) }
+        val checks =
+            timings.section("lookups") {
+                coroutineScope { due.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }.awaitAll() }
+            }
+        timings.section("graphWrite") { writeNip05(settle(due.map { it.first }.zip(checks))) }
+    }
 
     /**
      * Ends the run: a domain doubted only once its names had come in across many batches

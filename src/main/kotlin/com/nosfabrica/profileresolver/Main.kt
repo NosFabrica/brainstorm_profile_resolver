@@ -39,12 +39,14 @@ private suspend fun run(
         RedisKeyValueStore(config.redisHost, config.redisPort).use { store ->
             SearchRelayProfiles(config.searchRelayUrl).use { source ->
                 val http = FencedHttp()
-                val gate = DomainGate(store, config.perDomainIntervalMs, config.maxConcurrentLookups)
+                val timings = RunTimings()
+                val gate = DomainGate(store, config.perDomainIntervalMs, config.maxConcurrentLookups, timings = timings)
                 val resolver =
                     ProfileResolver(
                         graph = graph,
                         lightning = LightningResolver(http, gate, store),
                         nip05 = Nip05Verifier(http, gate),
+                        timings = timings,
                     )
                 ResolverJob(
                     config.mode,
@@ -53,6 +55,7 @@ private suspend fun run(
                     source,
                     resolver,
                     fullPassEverySeconds = config.fullPassEveryDays.takeIf { it > 0 }?.let { it * 86_400 },
+                    timings = timings,
                 ).run(startedAt)
             }
         }

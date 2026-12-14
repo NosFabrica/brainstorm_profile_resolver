@@ -1,5 +1,6 @@
 package com.nosfabrica.profileresolver.http
 
+import com.nosfabrica.profileresolver.RunTimings
 import com.nosfabrica.profileresolver.store.DomainHealth
 import com.nosfabrica.profileresolver.store.KeyValueStore
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ class DomainGate(
     maxConcurrent: Int,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000 },
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
+    private val timings: RunTimings = RunTimings(),
 ) {
     private val permits = Semaphore(maxConcurrent)
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -41,17 +43,22 @@ class DomainGate(
         domain: String,
         fetch: suspend () -> T,
     ): T? {
-        if (isDown(domain)) return null
+        if (isDown(domain)) return null.also { timings.domain(domain, 0, 0, null) }
+        val asked = System.nanoTime()
         // The domain's turn first, then a global slot: a slot is never held while waiting on one
         // busy domain's spacing, so other domains keep moving.
         return locks.computeIfAbsent(domain) { Mutex() }.withLock {
             // Another lookup may have found it down while this one waited.
-            if (isDown(domain)) return@withLock null
+            if (isDown(domain)) return@withLock null.also { timings.domain(domain, 0, 0, null) }
             val wait = (lastRequestAt[domain] ?: 0) + perDomainIntervalMs - nowMillis()
             if (wait > 0) delay(wait)
             permits.withPermit {
                 lastRequestAt[domain] = nowMillis()
-                fetch().also { record(domain, it) }
+                val start = System.nanoTime()
+                fetch().also {
+                    record(domain, it)
+                    timings.domain(domain, start - asked, System.nanoTime() - start, it)
+                }
             }
         }
     }
