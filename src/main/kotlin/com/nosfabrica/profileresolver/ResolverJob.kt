@@ -32,13 +32,14 @@ class ResolverJob(
     /** Null: only the first run and FULL mode do a full pass. */
     private val fullPassEverySeconds: Long? = 7 * 86_400,
     private val maxSlicePasses: Int = 3,
+    private val timings: RunTimings = RunTimings(),
 ) {
     private val log = LoggerFactory.getLogger(ResolverJob::class.java)
 
     suspend fun run(startedAt: Long) {
         val day = startedAt / 86_400
         openSlicePasses(day)
-        slicePasses(day)
+        timings.stage("slices") { slicePasses(day) }
         val cursor = store.cursor()
         val unfinished = store.fullPass()
         val lastFull = store.lastFullPassAt()
@@ -46,21 +47,29 @@ class ResolverJob(
         if (unfinished != null || mode == Config.Mode.FULL || cursor == null || fullDue) {
             val pass = unfinished ?: FullPass(startedAt, "")
             log.info("full pass over every graph user (cursor={}, started={}, after='{}')", cursor, pass.startedAt, pass.after)
-            fullPass(pass)
+            timings.stage("fullPass") { fullPass(pass) }
         } else {
-            val changed = source.changedSince(cursor - overlapSeconds)
-            // The walk is newest-first and can hold an author twice; keep each author's newest
-            // across the whole walk, or an older profile in a later batch would undo a newer one.
-            val latest = changed.profiles.groupBy { it.pubkey }.map { (_, p) -> p.maxBy { it.createdAt } }
-            log.info("{} profiles changed since {} (walk ended {})", latest.size, cursor - overlapSeconds, changed.end)
-            latest.chunked(batchSize).forEach { resolver.process(it) }
-            // Only a walk the relay drained proves nothing older is missing; otherwise the
-            // next run reads the same window again.
-            if (changed.complete) store.putCursor(startedAt)
+            timings.stage("incremental") { incremental(cursor, startedAt) }
         }
-        resolver.retryDue(batchSize)
+        timings.stage("retries") { resolver.retryDue(batchSize) }
         resolver.finish()
-        log.info("done: {}", resolver.tally)
+        timings.logTopDomains()
+        log.info("done: {} took {}", resolver.tally, timings.summary())
+    }
+
+    private suspend fun incremental(
+        cursor: Long,
+        startedAt: Long,
+    ) {
+        val changed = timings.section("relayFetch") { source.changedSince(cursor - overlapSeconds) }
+        // The walk is newest-first and can hold an author twice; keep each author's newest
+        // across the whole walk, or an older profile in a later batch would undo a newer one.
+        val latest = changed.profiles.groupBy { it.pubkey }.map { (_, p) -> p.maxBy { it.createdAt } }
+        log.info("{} profiles changed since {} (walk ended {})", latest.size, cursor - overlapSeconds, changed.end)
+        latest.chunked(batchSize).forEach { resolver.process(it) }
+        // Only a walk the relay drained proves nothing older is missing; otherwise the
+        // next run reads the same window again.
+        if (changed.complete) store.putCursor(startedAt)
     }
 
     /**
@@ -101,9 +110,9 @@ class ResolverJob(
         store.putFullPass(pass)
         var after = pass.after
         while (true) {
-            val page = graph.pubkeysAfter(after, batchSize)
+            val page = timings.section("graphRead") { graph.pubkeysAfter(after, batchSize) }
             if (page.isEmpty()) break
-            resolver.process(source.byAuthors(page))
+            resolver.process(timings.section("relayFetch") { source.byAuthors(page) })
             after = page.last()
             store.putFullPass(pass.copy(after = after))
         }
