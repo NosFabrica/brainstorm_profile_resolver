@@ -8,9 +8,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Where a run's time goes, for the log only: wall time per stage, the sections of each page
- * (they run one after another within a page, so their sums add up to the stage), and each
- * domain's lookups. Nothing here changes what the run does.
+ * Where a run's time goes, for the log only: wall time per stage, the sections on its serial
+ * path (reads, writes, and the wait for the oldest page's lookups, so their sums add up to the
+ * stage), and each domain's lookups. Nothing here changes what the run does.
  */
 class RunTimings(
     private val progressEveryPages: Int = 50,

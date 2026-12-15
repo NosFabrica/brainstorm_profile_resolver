@@ -13,6 +13,7 @@ tables are a contract with `brainstorm_server` and `brainstorm_graperank_algorit
 | `RecheckSlice.kt` | Which pubkey slice a night re-checks. |
 | `RunTimings.kt` | Log-only timings: per stage, per page section, top domains by lookup time. |
 | `ProfileResolver.kt` | Per batch: skip the unchanged, resolve the rest, write. |
+| `OverlapPages.kt` | Several pages' lookups at once; graph reads and writes stay serial and in order. |
 | `profiles/` | `ProfileFields` (lud16/lud06/nip05 from a kind-0) and `SearchRelayProfiles` (Quartz `fetchAllPagesResuming`). |
 | `http/FencedHttp.kt` | The only outbound GET to user-supplied hosts. Classifies every outcome. |
 | `http/DomainGate.kt` | Per-domain spacing, global concurrency, and backoff for domains that are down. |

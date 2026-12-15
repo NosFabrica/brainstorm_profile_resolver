@@ -66,7 +66,8 @@ class ResolverJob(
         // across the whole walk, or an older profile in a later batch would undo a newer one.
         val latest = changed.profiles.groupBy { it.pubkey }.map { (_, p) -> p.maxBy { it.createdAt } }
         log.info("{} profiles changed since {} (walk ended {})", latest.size, cursor - overlapSeconds, changed.end)
-        latest.chunked(batchSize).forEach { resolver.process(it) }
+        val pages = latest.chunked(batchSize).iterator()
+        resolver.processPages({ if (pages.hasNext()) Unit to pages.next() else null })
         // Only a walk the relay drained proves nothing older is missing; otherwise the
         // next run reads the same window again.
         if (changed.complete) store.putCursor(startedAt)
@@ -109,13 +110,16 @@ class ResolverJob(
     private suspend fun fullPass(pass: FullPass) {
         store.putFullPass(pass)
         var after = pass.after
-        while (true) {
-            val page = timings.section("graphRead") { graph.pubkeysAfter(after, batchSize) }
-            if (page.isEmpty()) break
-            resolver.process(timings.section("relayFetch") { source.byAuthors(page) })
-            after = page.last()
-            store.putFullPass(pass.copy(after = after))
-        }
+        resolver.processPages(
+            next = {
+                timings.section("graphRead") { graph.pubkeysAfter(after, batchSize) }.takeIf { it.isNotEmpty() }?.let { page ->
+                    after = page.last()
+                    page.last() to timings.section("relayFetch") { source.byAuthors(page) }
+                }
+            },
+            // Resume after a page only once it and every page before it are written.
+            written = { last -> store.putFullPass(pass.copy(after = last)) },
+        )
         store.putFullPass(null)
         store.putLastFullPassAt(pass.startedAt)
         // Profiles that changed behind the pass after it began are read by the next incremental run.
