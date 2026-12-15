@@ -17,6 +17,8 @@ import kotlinx.coroutines.coroutineScope
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 
+private fun <T> Iterator<T>.nextOrNull(): T? = if (hasNext()) next() else null
+
 /** Counts for the run's log line. */
 data class Tally(
     var profiles: Int = 0,
@@ -58,6 +60,8 @@ class ProfileResolver(
     /** A settled name checked more recently than this is skipped by its slice. */
     private val recheckMinAgeSeconds: Long = 7 * 86_400,
     private val timings: RunTimings = RunTimings(),
+    /** Pages looked up at once; still written one at a time, in order. 1: one page at a time. */
+    private val pagesInFlight: Int = 4,
 ) {
     private val log = LoggerFactory.getLogger(ProfileResolver::class.java)
 
@@ -71,71 +75,38 @@ class ProfileResolver(
     private val suspicions = ConcurrentHashMap<String, MutableMap<String, Nip05Write>>()
 
     /** One batch of profiles, newest per author kept. */
-    suspend fun process(profiles: List<ProfileFields>) {
-        val latest = profiles.groupBy { it.pubkey }.mapValues { (_, p) -> p.maxBy { it.createdAt } }
-        val users = timings.section("graphRead") { graph.users(latest.keys.toList()) }
-        timings.page(latest.size)
-        tally.profiles += latest.size
-        tally.notInGraph += latest.size - users.size
+    suspend fun process(profiles: List<ProfileFields>) = processPages(listOf(Unit to profiles).iterator()::nextOrNull)
 
-        coroutineScope {
-            val lightningJobs =
-                users.values.mapNotNull { user ->
-                    val wanted = latest.getValue(user.pubkey).lnurl
-                    when {
-                        wanted == null && user.lnurl == null -> null
-                        wanted == null -> async { LightningWrite(user.pubkey, null, null, null) }
-                        wanted == user.lnurl && user.lnurlStatus?.isFinal == true -> null
-                        else -> async { resolveLightning(user.pubkey, wanted) }
-                    }
-                }
-            val nip05Cleared = mutableListOf<Nip05Write>()
-            val toVerify = mutableListOf<Pair<UserState, Nip05Id>>()
-            for (user in users.values) {
-                val wanted = latest.getValue(user.pubkey).nip05
-                when {
-                    wanted == null && user.nip05 == null -> {}
-                    wanted == null -> nip05Cleared += Nip05Write(user.pubkey, null, null, null)
-                    wanted.toValue() == user.nip05 && !nip05Due(user) -> {}
-                    else -> toVerify += user to wanted
-                }
-            }
-            // A domain with many names in this batch may answer them all with one list.
-            timings.section("prefetch") { nip05.prefetch(toVerify.map { it.second }) }
-            val nip05Jobs = toVerify.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }
-            val lightningDone = timings.section("lookups") { lightningJobs.awaitAll() }
-            val nip05Done = timings.section("lookups") { nip05Jobs.awaitAll() }
-            timings.section("graphWrite") {
-                writeLightning(lightningDone)
-                writeNip05(nip05Cleared + settle(toVerify.map { it.first }.zip(nip05Done)))
-            }
-        }
-    }
+    /**
+     * Batches of profiles from [next], each keyed by its caller, [pagesInFlight] looked up at once;
+     * [written] gets each batch's key once it and every batch before it are written.
+     */
+    suspend fun <K> processPages(
+        next: suspend () -> Pair<K, List<ProfileFields>>?,
+        written: (K) -> Unit = {},
+    ) = overlap(
+        next = { next()?.let { (key, profiles) -> key to prepare(profiles) } },
+        lookUp = { (_, page) -> page.lookUp() },
+        write = { (key, _), looked -> write(looked); written(key) },
+    )
 
     /** Lightning lookups a down domain left pending, and pending and suspected NIP-05s. */
     suspend fun retryDue(pageSize: Int = 500) {
         var after = ""
-        while (true) {
-            val page = timings.section("graphRead") { graph.pendingLightning(after, pageSize) }
-            if (page.isEmpty()) break
-            timings.page(page.size)
-            val done =
-                timings.section("lookups") {
-                    coroutineScope { page.map { user -> async { resolveLightning(user.pubkey, user.lnurl!!) } }.awaitAll() }
-                }
-            timings.section("graphWrite") { writeLightning(done) }
-            after = page.last().pubkey
-        }
+        overlap(
+            next = { readPage { graph.pendingLightning(after, pageSize) }?.also { after = it.last().pubkey } },
+            lookUp = { page -> Looked(lightning = coroutineScope { page.map { async { resolveLightning(it.pubkey, it.lnurl!!) } }.awaitAll() }) },
+            write = { _, looked -> write(looked) },
+        )
         after = ""
-        while (true) {
-            val page = timings.section("graphRead") { graph.nip05Unsettled(nowSeconds() - confirmGapSeconds, after, pageSize) }
-            if (page.isEmpty()) break
-            verifyNip05(page)
-            after = page.last().pubkey
-        }
+        overlap(
+            next = { readPage { graph.nip05Unsettled(nowSeconds() - confirmGapSeconds, after, pageSize) }?.also { after = it.last().pubkey } },
+            lookUp = { page -> lookUpNip05(page) },
+            write = { _, looked -> write(looked) },
+        )
     }
 
-    /** Re-checks the settled names in [range] after [after], reporting each finished page's last pubkey. */
+    /** Re-checks the settled names in [range] after [after], reporting each written page's last pubkey. */
     suspend fun recheck(
         range: PubkeyRange,
         after: String,
@@ -143,24 +114,94 @@ class ProfileResolver(
         finished: (String) -> Unit = {},
     ) {
         var from = after
-        while (true) {
-            val page = timings.section("graphRead") { graph.nip05Settled(range, nowSeconds() - recheckMinAgeSeconds, from, pageSize) }
-            if (page.isEmpty()) break
-            verifyNip05(page)
-            from = page.last().pubkey
-            finished(from)
-        }
+        overlap(
+            next = { readPage { graph.nip05Settled(range, nowSeconds() - recheckMinAgeSeconds, from, pageSize) }?.also { from = it.last().pubkey } },
+            lookUp = { page -> lookUpNip05(page) },
+            write = { page, looked -> write(looked); finished(page.last().pubkey) },
+        )
     }
 
-    private suspend fun verifyNip05(page: List<UserState>) {
-        timings.page(page.size)
-        val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
-        timings.section("prefetch") { nip05.prefetch(due.map { it.second }) }
-        val checks =
-            timings.section("lookups") {
-                coroutineScope { due.map { (user, id) -> async { id to nip05.verify(id, user.pubkey) } }.awaitAll() }
+    private suspend fun <P> overlap(
+        next: suspend () -> P?,
+        lookUp: suspend (P) -> Looked,
+        write: suspend (P, Looked) -> Unit,
+    ) = overlapPages(pagesInFlight, next, lookUp, write, waitFor = { timings.section("lookups", it) })
+
+    private suspend fun readPage(read: suspend () -> List<UserState>): List<UserState>? =
+        timings.section("graphRead") { read() }.takeIf { it.isNotEmpty() }?.also { timings.page(it.size) }
+
+    /** A batch read against the graph, its lookups not yet made. */
+    private inner class Prepared(
+        val profiles: Int,
+        val notInGraph: Int,
+        val lightning: List<Pair<String, String?>>,
+        val nip05Cleared: List<Nip05Write>,
+        val toVerify: List<Pair<UserState, Nip05Id>>,
+    ) {
+        suspend fun lookUp(): Looked =
+            coroutineScope {
+                val lightningJobs =
+                    lightning.map { (pubkey, wanted) ->
+                        async { if (wanted == null) LightningWrite(pubkey, null, null, null) else resolveLightning(pubkey, wanted) }
+                    }
+                // A domain with many names in this batch may answer them all with one list.
+                nip05.prefetch(toVerify.map { it.second })
+                val checks = toVerify.map { (user, id) -> async { user to (id to nip05.verify(id, user.pubkey)) } }
+                Looked(profiles, notInGraph, lightningJobs.awaitAll(), nip05Cleared, checks.awaitAll())
             }
-        timings.section("graphWrite") { writeNip05(settle(due.map { it.first }.zip(checks))) }
+    }
+
+    /** Lookups done, waiting their turn to be written. */
+    private class Looked(
+        val profiles: Int = 0,
+        val notInGraph: Int = 0,
+        val lightning: List<LightningWrite> = emptyList(),
+        val nip05Cleared: List<Nip05Write> = emptyList(),
+        val checks: List<Pair<UserState, Pair<Nip05Id, Nip05Check>>> = emptyList(),
+    )
+
+    private suspend fun prepare(profiles: List<ProfileFields>): Prepared {
+        val latest = profiles.groupBy { it.pubkey }.mapValues { (_, p) -> p.maxBy { it.createdAt } }
+        val users = timings.section("graphRead") { graph.users(latest.keys.toList()) }
+        timings.page(latest.size)
+        val lightning =
+            users.values.mapNotNull { user ->
+                val wanted = latest.getValue(user.pubkey).lnurl
+                when {
+                    wanted == null && user.lnurl == null -> null
+                    wanted == user.lnurl && user.lnurlStatus?.isFinal == true -> null
+                    else -> user.pubkey to wanted
+                }
+            }
+        val nip05Cleared = mutableListOf<Nip05Write>()
+        val toVerify = mutableListOf<Pair<UserState, Nip05Id>>()
+        for (user in users.values) {
+            val wanted = latest.getValue(user.pubkey).nip05
+            when {
+                wanted == null && user.nip05 == null -> {}
+                wanted == null -> nip05Cleared += Nip05Write(user.pubkey, null, null, null)
+                wanted.toValue() == user.nip05 && !nip05Due(user) -> {}
+                else -> toVerify += user to wanted
+            }
+        }
+        return Prepared(latest.size, latest.size - users.size, lightning, nip05Cleared, toVerify)
+    }
+
+    private suspend fun lookUpNip05(page: List<UserState>): Looked =
+        coroutineScope {
+            val due = page.mapNotNull { user -> user.nip05?.let { Nip05Id.parse(it) }?.let { user to it } }
+            nip05.prefetch(due.map { it.second })
+            Looked(checks = due.map { (user, id) -> async { user to (id to nip05.verify(id, user.pubkey)) } }.awaitAll())
+        }
+
+    /** Settling reads and moves this run's per-domain counts: one batch at a time, in order. */
+    private suspend fun write(looked: Looked) {
+        tally.profiles += looked.profiles
+        tally.notInGraph += looked.notInGraph
+        timings.section("graphWrite") {
+            writeLightning(looked.lightning)
+            writeNip05(looked.nip05Cleared + settle(looked.checks))
+        }
     }
 
     /**

@@ -47,6 +47,7 @@ private suspend fun run(
                         lightning = LightningResolver(http, gate, store),
                         nip05 = Nip05Verifier(http, gate),
                         timings = timings,
+                        pagesInFlight = config.pagesInFlight,
                     )
                 ResolverJob(
                     config.mode,

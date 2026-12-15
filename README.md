@@ -117,6 +117,7 @@ checked on their own; and the client never uses a proxy, which would bypass the 
 | `RESOLVER_MODE` | `INCREMENTAL` | `FULL` re-reads every graph user's profile. |
 | `PER_DOMAIN_INTERVAL_MS` | `500` | |
 | `MAX_CONCURRENT_LOOKUPS` | `16` | |
+| `PAGES_IN_FLIGHT` | `4` | Pages of users looked up at once, so a slow domain doesn't hold up the pages after it. Written one at a time, in order; progress is saved only past written pages. `1`: one page at a time. |
 | `FULL_PASS_EVERY_DAYS` | `7` | `0` leaves full passes to the first run and `FULL` mode. |
 | `SCORECARD_DB_HOST`, `SCORECARD_DB_PORT`, `SCORECARD_DB_NAME`, `SCORECARD_DB_USER`, `SCORECARD_DB_PASSWORD` | — | The Scorecard database: new zap signers get their `user_id` there. The job refuses to start without them. |
 

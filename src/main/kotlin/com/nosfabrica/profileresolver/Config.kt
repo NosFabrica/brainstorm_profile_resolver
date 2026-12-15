@@ -14,6 +14,8 @@ data class Config(
     val perDomainIntervalMs: Long = 500,
     /** At most this many outbound lookups in flight across all domains. */
     val maxConcurrentLookups: Int = 16,
+    /** Pages of 500 looked up at once, so one slow domain doesn't hold up the pages after it. */
+    val pagesInFlight: Int = 4,
     /** A full pass this often picks up users new to the graph; 0 turns it off. */
     val fullPassEveryDays: Long = 7,
     /** Where zap signers new to the graph get their User id. */
@@ -50,6 +52,7 @@ data class Config(
                 mode = env["RESOLVER_MODE"]?.takeIf { it.isNotBlank() }?.let { Mode.valueOf(it.uppercase()) } ?: Mode.INCREMENTAL,
                 perDomainIntervalMs = env["PER_DOMAIN_INTERVAL_MS"]?.toLong() ?: 500,
                 maxConcurrentLookups = env["MAX_CONCURRENT_LOOKUPS"]?.toInt() ?: 16,
+                pagesInFlight = env["PAGES_IN_FLIGHT"]?.toInt() ?: 4,
                 fullPassEveryDays = env["FULL_PASS_EVERY_DAYS"]?.toLong() ?: 7,
                 // Without the connection the job refuses to start: it would write nodes with no id.
                 scorecardDb =
