@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
  * The only way a lookup reaches a domain. A domain that is down is not asked again until its
  * backoff ends, by any address on it; one that is up is asked at most once per
  * [perDomainIntervalMs]; and no more than [maxConcurrent] requests are in flight overall.
+ * A run of [SERVER_ERRORS_TO_BACK_OFF] 5xx in a row, with no other answer between, counts as down.
  */
 class DomainGate(
     private val store: KeyValueStore,
@@ -31,6 +32,7 @@ class DomainGate(
     /** Health as this run sees it: the store once, then this run's own updates. */
     private val health = ConcurrentHashMap<String, DomainHealth>()
     private val healthy = ConcurrentHashMap.newKeySet<String>()
+    private val serverErrors = ConcurrentHashMap<String, Int>()
 
     fun isDown(domain: String): Boolean {
         if (domain in healthy) return false
@@ -67,12 +69,14 @@ class DomainGate(
         domain: String,
         result: FetchResult,
     ) {
+        if (result is FetchResult.ServerError) {
+            // Not an answer: it neither clears a stored backoff nor, alone, starts one.
+            if (serverErrors.merge(domain, 1, Int::plus)!! >= SERVER_ERRORS_TO_BACK_OFF) markDown(domain)
+            return
+        }
+        serverErrors.remove(domain)
         if (result is FetchResult.DomainDown) {
-            val failures = (health[domain] ?: store.domainHealth(domain))?.failures?.plus(1) ?: 1
-            val next = DomainHealth(failures, nowSeconds() + backoffSeconds(failures))
-            health[domain] = next
-            healthy.remove(domain)
-            store.putDomainHealth(domain, next)
+            markDown(domain)
         } else if (domain !in healthy) {
             // Any answer at all means the server is up.
             healthy.add(domain)
@@ -80,8 +84,20 @@ class DomainGate(
         }
     }
 
+    private fun markDown(domain: String) {
+        serverErrors.remove(domain)
+        val failures = (health[domain] ?: store.domainHealth(domain))?.failures?.plus(1) ?: 1
+        val next = DomainHealth(failures, nowSeconds() + backoffSeconds(failures))
+        health[domain] = next
+        healthy.remove(domain)
+        store.putDomainHealth(domain, next)
+    }
+
     companion object {
         private val BACKOFF_HOURS = longArrayOf(1, 6, 24, 72, 168)
+
+        /** One 5xx can be one bad path; this many in a row is the server. */
+        const val SERVER_ERRORS_TO_BACK_OFF = 20
 
         /** 1 h, 6 h, 1 day, 3 days, then weekly. */
         fun backoffSeconds(failures: Int): Long = BACKOFF_HOURS[(failures - 1).coerceIn(0, BACKOFF_HOURS.lastIndex)] * 3600

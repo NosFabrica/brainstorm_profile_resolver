@@ -58,6 +58,37 @@ class DomainGateTest {
         }
 
     @Test
+    fun aRunOfServerErrorsBacksTheDomainOff() =
+        runTest {
+            var calls = 0
+            repeat(DomainGate.SERVER_ERRORS_TO_BACK_OFF) { gate.call("broken.example") { calls++; FetchResult.ServerError(502) } }
+            assertEquals(DomainHealth(1, now + 3600), store.domains["broken.example"])
+
+            assertNull(gate.call("broken.example") { calls++; FetchResult.Ok("") })
+            assertEquals(DomainGate.SERVER_ERRORS_TO_BACK_OFF, calls)
+        }
+
+    @Test
+    fun anyOtherAnswerResetsTheServerErrorRun() =
+        runTest {
+            repeat(DomainGate.SERVER_ERRORS_TO_BACK_OFF - 1) { gate.call("flaky.example") { FetchResult.ServerError(500) } }
+            gate.call("flaky.example") { FetchResult.AddressGone(404) }
+            repeat(DomainGate.SERVER_ERRORS_TO_BACK_OFF - 1) { gate.call("flaky.example") { FetchResult.ServerError(500) } }
+            assertNull(store.domains["flaky.example"])
+        }
+
+    @Test
+    fun serverErrorsKeepTheStoredBackoffSoItGrows() =
+        runTest {
+            store.domains["broken.example"] = DomainHealth(1, now - 1)
+            gate.call("broken.example") { FetchResult.ServerError(500) }
+            assertEquals(DomainHealth(1, now - 1), store.domains["broken.example"], "a 5xx is not an answer")
+
+            repeat(DomainGate.SERVER_ERRORS_TO_BACK_OFF - 1) { gate.call("broken.example") { FetchResult.ServerError(500) } }
+            assertEquals(DomainHealth(2, now + 6 * 3600), store.domains["broken.example"])
+        }
+
+    @Test
     fun theGateKeyIsTheHostOkHttpDials() {
         assertEquals("wallet.example", domainOf("https://Wallet.Example./.well-known/lnurlp/a"))
         assertEquals("wallet.example", domainOf("https://wallet.example:443/x"))
