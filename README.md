@@ -70,7 +70,8 @@ The table is the contract; brainstorm_server owns its schema.
    - **A domain that is down is left alone.** A connection failure, timeout, TLS error, 429 or 408
      backs the whole domain off — 1 h, 6 h, 1 day, 3 days, then weekly — and its addresses stay
      `PENDING`. A 5xx leaves only that address `PENDING`: a profile anyone writes can point at a
-     path that fails, and that must not back off the domain for everyone on it. A 404 means the
+     path that fails, and that must not back off the domain for everyone on it. 20 in a row with
+     no other answer between back the domain off the same way. A 404 means the
      server is up; only that address is `NOT_FOUND`.
    - **At most one request per domain per 500 ms**, and 16 in flight overall.
    - **A name listed under another key is only `SUSPECTED` at first**, and becomes `IMPERSONATION` when a

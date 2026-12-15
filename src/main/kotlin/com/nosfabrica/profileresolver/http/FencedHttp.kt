@@ -29,8 +29,8 @@ sealed interface FetchResult {
     ) : FetchResult
 
     /**
-     * The server is up but failed this URL (a 5xx). Retry the URL later; don't back off the
-     * domain — a 5xx can be one bad path, and a profile anyone writes can point at one.
+     * The server failed this URL (a 5xx). Retry the URL later. One doesn't back off the domain —
+     * it can be one bad path, and a profile anyone writes can point at one — but a run of them does.
      */
     data class ServerError(
         val status: Int,
