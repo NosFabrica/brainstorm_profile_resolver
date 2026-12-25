@@ -25,6 +25,7 @@ dependencies {
     implementation("redis.clients:jedis:7.5.3")
     // User ids come from the Scorecard database (brainstorm_server's `nostr_user`).
     implementation("org.postgresql:postgresql:42.7.12")
+    implementation("com.zaxxer:HikariCP:7.1.0")
     implementation("org.slf4j:slf4j-simple:2.0.13")
 
     // Transitive versions with security fixes, ahead of what the driver and Jedis pin.

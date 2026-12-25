@@ -34,6 +34,7 @@ private suspend fun run(
     startedAt: Long,
 ) {
     val db = config.scorecardDb
+    // Closed by the exit, as the relay client's threads are.
     val userIds = PostgresUserIds(db.jdbcUrl, db.user, db.password)
     Neo4jGraphStore(config.neo4jUrl, config.neo4jUsername, config.neo4jPassword, userIds).use { graph ->
         RedisKeyValueStore(config.redisHost, config.redisPort).use { store ->
