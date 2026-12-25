@@ -1,5 +1,6 @@
 package com.nosfabrica.profileresolver.profiles
 
+import com.nosfabrica.profileresolver.http.FencedHttp
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.relay.client.INostrClient
 import com.vitorpamplona.quartz.nip01Core.relay.client.NostrClient
@@ -76,6 +77,15 @@ class SearchRelayProfiles(
                 .Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
-                .build()
+                // Quartz builds the request from the URL alone, so the header is added here.
+                .addInterceptor { chain ->
+                    chain.proceed(
+                        chain
+                            .request()
+                            .newBuilder()
+                            .header("User-Agent", FencedHttp.USER_AGENT)
+                            .build(),
+                    )
+                }.build()
     }
 }
