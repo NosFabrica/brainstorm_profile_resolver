@@ -4,13 +4,16 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.GraphDatabase
 import java.sql.DriverManager
+import java.sql.Statement
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import kotlin.random.Random
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -28,12 +31,18 @@ class UserIdsIntegrationTest {
 
     private fun pubkey() = Random.nextBytes(32).joinToString("") { "%02x".format(it) }
 
-    private val ids by lazy { PostgresUserIds(pgUrl, pgUser, pgPassword) }
+    private val idsInUse = lazy { PostgresUserIds(pgUrl, pgUser, pgPassword) }
+    private val ids by idsInUse
     private val driver by lazy { GraphDatabase.driver(neo4jUrl, AuthTokens.basic("neo4j", neo4jPassword)) }
     private val graph by lazy { Neo4jGraphStore(driver, ids) }
 
     @BeforeTest
     fun onlyWhenAsked() = assumeTrue(enabled, "set RESOLVER_IT=1 to run")
+
+    @AfterTest
+    fun closeIds() {
+        if (idsInUse.isInitialized()) ids.close()
+    }
 
     private fun user(pubkey: String) = driver.session().use { it.run("CREATE (:NostrUser {pubkey: \$p})", mapOf("p" to pubkey)).consume() }
 
@@ -123,7 +132,7 @@ class UserIdsIntegrationTest {
         try {
             val results =
                 pool
-                    .invokeAll(List(8) { i -> Callable { ids.idsFor(if (i % 2 == 0) pubkeys else pubkeys.reversed()) } })
+                    .invokeAll(List(8) { i -> Callable { PostgresUserIds(pgUrl, pgUser, pgPassword).use { it.idsFor(if (i % 2 == 0) pubkeys else pubkeys.reversed()) } } })
                     .map { it.get() }
             assertTrue(results.all { it == results.first() })
             assertEquals(200, results.first().values.toSet().size)
@@ -135,5 +144,62 @@ class UserIdsIntegrationTest {
     @Test
     fun aMalformedPubkeyNeverReachesTheTable() {
         assertFailsWith<IllegalStateException> { ids.idsFor(listOf("AB".repeat(32))) }
+    }
+
+    private fun <T> sql(block: (Statement) -> T): T = DriverManager.getConnection(pgUrl, pgUser, pgPassword).use { c -> c.createStatement().use(block) }
+
+    /** The pools' connections, by server process: ours alone run the id statement. */
+    private fun backends(): Set<Int> {
+        Thread.sleep(200) // a closed connection's process takes a moment to go
+        return sql { s ->
+            s.executeQuery("SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE '%INSERT INTO nostr_user (pubkey)%' AND pid <> pg_backend_pid()").use { rows ->
+                buildSet { while (rows.next()) add(rows.getInt(1)) }
+            }
+        }
+    }
+
+    @Test
+    fun callsShareOneConnection() {
+        PostgresUserIds(pgUrl, pgUser, pgPassword).use { pooled ->
+            pooled.idsFor(listOf(pubkey()))
+            val opened = backends()
+            assertEquals(1, opened.size)
+            repeat(10) { pooled.idsFor(listOf(pubkey())) }
+            assertEquals(opened, backends())
+        }
+        assertEquals(emptySet(), backends())
+    }
+
+    @Test
+    fun aDroppedConnectionIsReplaced() {
+        PostgresUserIds(pgUrl, pgUser, pgPassword).use { pooled ->
+            pooled.idsFor(listOf(pubkey()))
+            val dropped = backends().single()
+            sql { it.executeQuery("SELECT pg_terminate_backend($dropped)").close() }
+            Thread.sleep(1_000) // Hikari trusts, unchecked, a connection used in the last 500 ms
+            assertEquals(1, pooled.idsFor(listOf(pubkey())).size)
+            assertNotEquals(dropped, backends().single())
+        }
+    }
+
+    /** Within the 500 ms in which Hikari hands the connection out unchecked. */
+    @Test
+    fun aConnectionDroppedJustAfterUseFailsNoCall() {
+        PostgresUserIds(pgUrl, pgUser, pgPassword).use { pooled ->
+            val known = listOf(pubkey())
+            val id = pooled.idsFor(known)
+            repeat(10) {
+                val killed =
+                    sql { s ->
+                        s.executeQuery("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE '%INSERT INTO nostr_user (pubkey)%' AND pid <> pg_backend_pid()").use { rows ->
+                            rows.next()
+                            rows.getInt(1)
+                        }
+                    }
+                assertEquals(1, killed)
+                Thread.sleep(50) // for the server to act on it
+                assertEquals(id, pooled.idsFor(known))
+            }
+        }
     }
 }
